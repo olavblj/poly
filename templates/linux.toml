@@ -1,0 +1,10 @@
+[package]
+name = "poly-linux"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+poly-core = { path = "../core" }
+gtk4 = "=0.9.7"
+
+[workspace]
