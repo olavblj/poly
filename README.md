@@ -23,7 +23,7 @@ Use `poly read MODULE.poly` to print a whole module in canonical order. A member
 | Host | Prerequisites | From an ejected tree |
 | --- | --- | --- |
 | macOS | Rust, Xcode command line tools and macOS SDK | `make -C macos build`, then `./macos/PolyApp` |
-| Windows x64 | Rust MSVC x64 toolchain, VS C++ tools, Windows SDK, .NET 8 SDK | `dotnet build windows/PolyApp.csproj -c Release`, then open PolyApp.exe in the Release output |
+| Windows x64 | Rust MSVC x64 toolchain, Visual Studio 2022 MSBuild with Windows application and C++ build tools, Windows SDK, .NET 8 SDK | `powershell -NoProfile -ExecutionPolicy Bypass -File windows/build.ps1`, then open PolyApp.exe in the Release output |
 | Linux | Rust, C toolchain, pkg-config, GTK4 development files (Ubuntu: libgtk-4-dev) | `cargo run --locked --release --manifest-path linux/Cargo.toml` |
 
 Each project builds using its adjacent `core/` directory. Copy the ejected tree to a machine with the appropriate SDK. The resulting executable uses its native toolkit and has no Poly runtime. Dependency restoration can require network access. Linux needs a graphical session for launch.

@@ -26,8 +26,14 @@ fn host_build(root: &Path) -> Result<()> {
     let (program, args, folder): (_, &[&str], _) = match env::consts::OS {
         "macos" => ("make", &["build"], "macos"),
         "windows" => (
-            "dotnet",
-            &["build", "PolyApp.csproj", "-c", "Release"],
+            "powershell.exe",
+            &[
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "build.ps1",
+            ],
             "windows",
         ),
         "linux" => ("cargo", &["build", "--release", "--locked"], "linux"),

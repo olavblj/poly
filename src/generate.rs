@@ -21,6 +21,11 @@ pub fn project(module: &Module, root: &Path) -> Result<()> {
             "windows/PolyApp.csproj",
             include_str!("../templates/PolyApp.csproj"),
         ),
+        ("windows/build.ps1", include_str!("../templates/build.ps1")),
+        (
+            "windows/global.json",
+            include_str!("../templates/global.json"),
+        ),
         ("windows/App.xaml", include_str!("../templates/App.xaml")),
         ("README.md", include_str!("../templates/native.md")),
     ] {
