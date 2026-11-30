@@ -48,7 +48,7 @@ def main(out):
             assert response.status == 201
 
     with service([sys.executable, support / "catalog.py"], env) as catalog:
-        env["CATALOG_URL"] = catalog
+        env["CATALOG_URL"] = os.getenv("EXTERNAL_CATALOG_URL", catalog)
         if rows(web):
             raise RuntimeError("test requires a fresh PostgreSQL bookmarks table")
         if platform.system() == "Darwin":
@@ -72,6 +72,8 @@ def main(out):
             else:
                 raise AssertionError("unknown catalog ID accepted")
             assert len(json.load(urlopen(url + "/bookmarks"))) == 2
+    # Direct new clients to the stopped fixture for a reproducible outage.
+    env["CATALOG_URL"] = catalog
     atlas = {"catalog_id": "atlas", "saved_title": "World Atlas"}
     assert rows(mac) == [atlas]
     assert rows(web) == [atlas, {"catalog_id": "field-guide", "saved_title": "Field Guide"}]

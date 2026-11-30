@@ -17,7 +17,7 @@ cargo run --locked -- build examples/catalog/poly.json mac catalog-build
 python3 catalog-build/support/catalog.py
 ```
 
-The last command starts the shared catalog in the foreground. In another terminal, launch the Mac app from the same repository root:
+The last command starts the shared catalog in the foreground. To use the public cloud catalog, skip that command and set CATALOG_URL in both terminals to `https://raw.githubusercontent.com/olavblj/poly/main/examples/catalog/public`. Both endpoints serve the same checked-in catalog records. Use a commit SHA in place of main to pin a snapshot. In another terminal, launch the Mac app from the same repository root:
 
 ```sh
 export CATALOG_URL=http://127.0.0.1:8040
@@ -57,3 +57,5 @@ python3 examples/catalog/test_integration.py
 ```
 
 The test builds from the project manifest, starts one catalog, saves references in both stores, checks isolation and idempotence, shuts down the catalog, then reopens both workspaces and verifies their saved titles. On macOS it drives the compiled Swift app's headless client path. On Linux it drives the same local Rust adapter. Set BROWSER_TEST=1 to exercise the HTML form and reload through Chrome with Node and playwright-core installed. PLAYWRIGHT_PATH and CHROME_BIN may select their locations. Without that flag the test exercises the HTTP API directly.
+
+Set EXTERNAL_CATALOG_URL to the public catalog base URL to run the same integration test against the cloud records. The final outage check redirects newly opened clients to the stopped local fixture.

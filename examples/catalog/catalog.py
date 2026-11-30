@@ -1,9 +1,9 @@
 """Development implementation of the shared remote catalog HTTP contract."""
-import json
 import os
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-ITEMS = {"atlas": "World Atlas", "field-guide": "Field Guide"}
+ITEMS = {p.name: p.read_bytes() for p in (Path(__file__).parent / "public/items").iterdir() if p.is_file()}
 
 
 class Catalog(BaseHTTPRequestHandler):
@@ -12,7 +12,7 @@ class Catalog(BaseHTTPRequestHandler):
         if self.path != "/items/" + item or item not in ITEMS:
             self.send_error(404)
             return
-        data = json.dumps({"id": item, "title": ITEMS[item]}).encode()
+        data = ITEMS[item]
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))

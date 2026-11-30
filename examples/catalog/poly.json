@@ -65,6 +65,8 @@
     "host/Cargo.lock",
     "host/src/main.rs",
     "catalog.py",
-    "Makefile"
+    "Makefile",
+    "public/items/atlas",
+    "public/items/field-guide"
   ]
 }
