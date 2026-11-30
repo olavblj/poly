@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "modules": {
+    "bookmarks": "Bookmarks.poly"
+  },
+  "adapters": {
+    "sqlite": {
+      "provides": "bookmarks",
+      "hosts": [
+        "desktop"
+      ]
+    },
+    "postgres": {
+      "provides": "bookmarks",
+      "hosts": [
+        "server"
+      ]
+    },
+    "http-catalog": {
+      "provides": "catalog",
+      "hosts": [
+        "desktop",
+        "server"
+      ]
+    }
+  },
+  "profiles": {
+    "mac": {
+      "target": "macos",
+      "host": "desktop",
+      "entries": [
+        "bookmarks"
+      ],
+      "bindings": {
+        "bookmarks": "sqlite",
+        "catalog": "http-catalog"
+      },
+      "build": [
+        "make",
+        "-C",
+        "support",
+        "mac"
+      ]
+    },
+    "web": {
+      "target": "web",
+      "host": "server",
+      "entries": [
+        "bookmarks"
+      ],
+      "bindings": {
+        "bookmarks": "postgres",
+        "catalog": "http-catalog"
+      },
+      "build": [
+        "make",
+        "-C",
+        "support",
+        "host"
+      ]
+    }
+  },
+  "support": [
+    "host/Cargo.toml",
+    "host/Cargo.lock",
+    "host/src/main.rs",
+    "catalog.py",
+    "Makefile"
+  ]
+}

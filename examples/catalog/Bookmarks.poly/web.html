@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Catalog bookmarks</title>
+<style>body{font:1.1rem system-ui;max-width:38rem;margin:4rem auto;padding:0 1rem}input,button{font:inherit;padding:.4rem}li{margin-block:.6rem}</style>
+<main><h1>Catalog bookmarks</h1><form><label>Catalog ID <input name="id" required maxlength="80"></label> <button>Save bookmark</button></form>
+<p role="status"></p><ul></ul></main>
+<script type="module">
+const form = document.querySelector("form");
+const status = document.querySelector("[role=status]");
+async function refresh() {
+  const response = await fetch("/bookmarks");
+  if (!response.ok) throw Error("Could not load bookmarks.");
+  const rows = await response.json();
+  document.querySelector("ul").replaceChildren(...rows.map(row => {
+    const li = document.createElement("li");
+    li.textContent = row.saved_title + " (" + row.catalog_id + ")";
+    return li;
+  }));
+}
+form.onsubmit = async event => {
+  event.preventDefault();
+  form.querySelector("button").disabled = true;
+  try {
+    const response = await fetch("/bookmarks", {method: "POST", headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({id: form.elements.id.value})});
+    if (!response.ok) throw Error("Could not save this catalog entry.");
+    await refresh();
+    status.textContent = "Bookmark saved.";
+  } catch (error) { status.textContent = error.message; }
+  finally { form.querySelector("button").disabled = false; }
+};
+refresh().catch(error => status.textContent = error.message);
+</script></html>

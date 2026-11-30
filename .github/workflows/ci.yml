@@ -25,3 +25,29 @@ jobs:
       - run: cargo test --locked
       - run: cargo run --locked -- collapse examples/Counter.poly Packed.poly
       - run: cargo run --locked -- build Packed.poly out
+      - name: Compile the SwiftUI catalog workspace
+        if: runner.os == 'macOS'
+        run: cargo run --locked -- build examples/catalog/poly.json mac catalog-build
+  adapters:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: poly-test
+          POSTGRES_DB: poly_test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: cargo fmt --manifest-path examples/catalog/host/Cargo.toml --check
+      - run: cargo clippy --manifest-path examples/catalog/host/Cargo.toml --locked -- -D warnings
+      - run: npm install --prefix "$RUNNER_TEMP/poly-browser" --no-save playwright-core@1.62.1
+      - name: Exercise both stores, catalog and Chrome
+        env:
+          DATABASE_URL: postgres://postgres:poly-test@127.0.0.1:5432/poly_test
+          BROWSER_TEST: '1'
+          CHROME_BIN: /usr/bin/google-chrome
+        run: PLAYWRIGHT_PATH="$RUNNER_TEMP/poly-browser/node_modules/playwright-core" python3 examples/catalog/test_integration.py

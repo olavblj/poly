@@ -8,3 +8,5 @@ Start with README.md for the module grammar and command contract. Use `cargo run
 * Treat the source module as authoritative. Build and eject into a new directory. Changes made in an ejected tree belong to that independent project.
 * Run formatting, Clippy and the CLI integration suite as listed in README.md. Build the host example into a fresh output and check the three CI jobs after a change to bindings or toolchains.
 * Keep dependency declarations and generated lockfile templates in sync. Regenerate linux.lock from the ejected linux/Cargo.toml after changing GTK dependencies. Record which hosts and UI flows were actually tested.
+
+For configured projects, edit src/project.rs for profile resolution. Keep v1 module framing stable. Add tests for missing reachable views and incompatible host bindings whenever changing the manifest. The catalog example's README describes real database and browser integration checks. Keep credential values out of manifests and generated frontend files.

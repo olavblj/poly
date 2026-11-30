@@ -10,6 +10,14 @@ pub const PARTS: [&str; 7] = [
     "linux.rs",
     "tests.rs",
 ];
+pub const V2: [&str; 6] = [
+    "module.json",
+    "macos.swift",
+    "windows.cs",
+    "linux.rs",
+    "web.html",
+    "server.rs",
+];
 pub type Module = BTreeMap<String, String>;
 
 pub fn load(path: &Path) -> Result<Module> {
@@ -30,10 +38,21 @@ pub fn load(path: &Path) -> Result<Module> {
             .file_name()
             .into_string()
             .map_err(|_| "invalid member name")?;
-        if !PARTS.contains(&name.as_str()) || !entry.file_type()?.is_file() {
+        if !(PARTS.contains(&name.as_str()) || V2.contains(&name.as_str()))
+            || !entry.file_type()?.is_file()
+        {
             return Err(format!("unexpected module member {name}").into());
         }
         module.insert(name, fs::read_to_string(entry.path())?);
+    }
+    if module.contains_key("module.json") {
+        if module.keys().any(|k| !V2.contains(&k.as_str())) {
+            return Err("unexpected v2 member".into());
+        }
+        return Ok(module);
+    }
+    if module.keys().any(|k| !PARTS.contains(&k.as_str())) {
+        return Err("unexpected v1 member".into());
     }
     for name in PARTS {
         if !module.contains_key(name) {
@@ -44,8 +63,12 @@ pub fn load(path: &Path) -> Result<Module> {
 }
 
 pub fn encode(module: &Module) -> String {
-    let mut out = String::from("poly 1\n");
-    for name in PARTS {
+    let v2 = module.contains_key("module.json");
+    let mut out = String::from(if v2 { "poly 2\n" } else { "poly 1\n" });
+    for &name in if v2 { &V2[..] } else { &PARTS[..] } {
+        if !module.contains_key(name) {
+            continue;
+        }
         out.push_str(&format!("@{name}\n"));
         for line in module[name].split_inclusive('\n') {
             if line.starts_with('@') {
@@ -59,12 +82,19 @@ pub fn encode(module: &Module) -> String {
 }
 
 fn decode(input: &str) -> Result<Module> {
+    let v2 = input.starts_with("poly 2\n");
     let body = input
-        .strip_prefix("poly 1\n")
+        .strip_prefix(if v2 { "poly 2\n" } else { "poly 1\n" })
         .ok_or("expected poly 1 header")?;
     let mut lines = body.split_inclusive('\n').peekable();
     let mut module = Module::new();
-    for name in PARTS {
+    for &name in if v2 { &V2[..] } else { &PARTS[..] } {
+        if v2
+            && name != "module.json"
+            && lines.peek().copied() != Some(format!("@{name}\n").as_str())
+        {
+            continue;
+        }
         if lines.next() != Some(format!("@{name}\n").as_str()) {
             return Err(format!("expected @{name}").into());
         }
@@ -94,6 +124,9 @@ fn decode(input: &str) -> Result<Module> {
 
 // A narrow ABI keeps all calls allocation-free and gives each language the same types.
 pub fn contract(module: &Module) -> Result<Vec<&str>> {
+    if module.contains_key("module.json") {
+        return Err("use a poly.json project for v2 targets".into());
+    }
     for name in PARTS {
         if module[name].trim().is_empty() {
             return Err(format!("{name} is empty").into());

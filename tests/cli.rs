@@ -150,3 +150,83 @@ fn rejects_noncanonical_envelopes() {
         t.invoke(&["check", "invalid.poly"], false);
     }
 }
+
+#[test]
+fn project_checks_reachable_views_and_adapter_contracts() {
+    use serde_json::{json, Value};
+    let t = Temp::new();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/catalog");
+    let dir = t.0.join("Bookmarks.poly");
+    fs::create_dir(&dir).unwrap();
+    for file in fs::read_dir(fixture.join("Bookmarks.poly")).unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), dir.join(file.file_name())).unwrap();
+    }
+    let mut base: Value =
+        serde_json::from_slice(&fs::read(fixture.join("poly.json")).unwrap()).unwrap();
+    base["support"] = json!([]);
+    let manifest = t.0.join("poly.json");
+    let write = |cfg: &Value| fs::write(&manifest, serde_json::to_vec(cfg).unwrap()).unwrap();
+    write(&base);
+    t.invoke(&["check", "poly.json"], true);
+    t.invoke(&["eject", "poly.json", "Bookmarks.poly/nested"], false);
+    assert!(!dir.join("nested").exists());
+    t.invoke(&["eject", "poly.json", "dir-output"], true);
+    t.invoke(&["collapse", "Bookmarks.poly", "Packed.poly"], true);
+    t.invoke(&["expand", "Packed.poly", "Expanded.poly"], true);
+    assert_eq!(tree(&dir), tree(&t.0.join("Expanded.poly")));
+    base["modules"]["bookmarks"] = json!("Packed.poly");
+    write(&base);
+    t.invoke(&["eject", "poly.json", "packed-output"], true);
+    assert_eq!(
+        tree(&t.0.join("dir-output")),
+        tree(&t.0.join("packed-output"))
+    );
+    for (field, value, message) in [
+        (
+            "/profiles/mac/target",
+            json!("linux"),
+            "mac -> bookmarks: missing linux.rs",
+        ),
+        (
+            "/profiles/web/bindings/bookmarks",
+            json!("sqlite"),
+            "incompatible adapter",
+        ),
+        (
+            "/profiles/mac/bindings/bookmarks",
+            json!("http-catalog"),
+            "incompatible adapter",
+        ),
+        (
+            "/profiles/mac/bindings/catalog",
+            json!("unknown"),
+            "unknown adapter",
+        ),
+        (
+            "/profiles/mac/bindings",
+            json!({"bookmarks":"sqlite"}),
+            "missing binding for catalog",
+        ),
+        ("/profiles/mac/entries", json!(["absent"]), "unknown entry"),
+        (
+            "/profiles/web/host",
+            json!("browser"),
+            "incompatible adapter",
+        ),
+        ("/support", json!(["../escape"]), "invalid support path"),
+    ] {
+        let mut invalid = base.clone();
+        *invalid.pointer_mut(field).unwrap() = value;
+        write(&invalid);
+        let err = t
+            .invoke(&["eject", "poly.json", "invalid-output"], false)
+            .stderr;
+        assert!(
+            String::from_utf8_lossy(&err).contains(message),
+            "{field}: {}",
+            String::from_utf8_lossy(&err)
+        );
+        assert!(!t.0.join("invalid-output").exists());
+    }
+}

@@ -2,7 +2,21 @@
 
 Poly groups a native feature's specification, Rust logic, tests and three platform views into one editable module. The Rust CLI reads either a compact file or a directory with the same `.poly` suffix. The included Counter uses SwiftUI, WinUI 3 and GTK4. Each window holds a signed integer. Initialization and every increment go through the same Rust functions.
 
-## Try it
+## Configured projects
+
+A project-level `poly.json` declares its profiles, their entry features, and the adapters that supply each feature's required services. Add a Linux profile that exposes Bookmarks and `poly check` requires a nonempty linux.rs for that feature. A Mac/web project can omit Linux entirely. A web view can declare a server execution host so PostgreSQL access stays in the backend.
+
+The [catalog workspaces example](examples/catalog/README.md) walks through a SwiftUI app using SQLite and a browser app using PostgreSQL, both referencing the same HTTP catalog. Its project commands are:
+
+```sh
+poly check examples/catalog/poly.json
+poly build examples/catalog/poly.json mac catalog-build
+poly eject examples/catalog/poly.json catalog-source
+```
+
+Use `poly check` without a path inside the manifest directory. Project compilation runs the selected profile's build command in the ejected tree. Checking and ejection only inspect and copy sources.
+
+## Try the original Counter
 
 Install stable Rust with Cargo. From the repository root:
 
@@ -48,10 +62,10 @@ Both directions preserve valid content bytes, including CRLF in member bodies, e
 
 For each API entry, Poly emits a Rust C ABI wrapper, a C declaration imported by Swift, and a C# P/Invoke declaration. Linux uses the same exported Rust functions directly. The frontend source and logic are copied verbatim. Each generated project includes a tab-separated source map. A compiler diagnostic at line N in a copied file points to line N in the directory member, or `packed_first_line + N - 1` in the compact file.
 
-The same module and CLI version generate the same source tree, including Cargo lockfiles. Executable bytes depend on compilers, SDKs and platform build metadata. The CLI and shared core have zero external Rust dependencies.
+The same module and CLI version generate the same source tree, including Cargo lockfiles. Executable bytes depend on compilers, SDKs and platform build metadata. The Counter core has zero external Rust dependencies. The CLI uses Serde for typed JSON manifests.
 
 ## Scope and verification
 
-v0.1 builds one module as one desktop application. The ABI supports synchronous signed 32-bit integer transforms. A frontend owns its window lifecycle and the current value. Strings, async calls, event subscriptions, multi-feature composition, signing, installers and updates need additional design. Native builds and shared behavior tests establish compilation and core behavior. Accessibility, visual parity and UI interaction require platform testing.
+The original v1 Counter generator builds one module as one desktop application. The ABI supports synchronous signed 32-bit integer transforms. A frontend owns its window lifecycle and the current value. Strings, async calls, event subscriptions, multi-feature composition, signing, installers and updates need additional design. Native builds and shared behavior tests establish compilation and core behavior. Accessibility, visual parity and UI interaction require platform testing.
 
 Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked`. CI runs these checks and compiles the compact Counter module on each host. See [CI runs](../../actions/workflows/ci.yml) for actual platform results.
