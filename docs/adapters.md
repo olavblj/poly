@@ -29,7 +29,7 @@ Suppose you need an in-memory bookmark store for a test.
 
 1. Implement the same save and list behavior as the existing store. Use a map keyed by catalog ID so that a second save updates the title. Return rows in the order expected by callers.
 2. For a unit test, inject it directly into the workspace with a test catalog reader. A test-only implementation does not need a manifest declaration.
-3. To make it selectable in a shipped profile, give it an adapter name, declare that it provides `bookmarks` on the appropriate host, and bind that profile's `bookmarks` service to it. Add the corresponding constructor case in host code and include any new source files in `support`.
+3. To make it selectable in a shipped profile, give it an adapter name, declare that it provides `bookmarks` on the appropriate host, and bind that profile's `bookmarks` service to it. Add the corresponding constructor case in host code and make sure its source files are covered by `support` (listing the host directory covers new files automatically).
 4. Run `poly check`, build that profile, and exercise the real save/list path. Manifest validation catches a missing or incompatible declaration. An integration test catches a declaration that the host forgot to implement.
 
 Service names describe what callers need. Keep SQL dialects, credentials, connection lifetimes, and migrations inside the host or adapter. The same SQL schema across platforms is optional. The behavior callers rely on should have tests.

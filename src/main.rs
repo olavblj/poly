@@ -11,7 +11,7 @@ use std::{
     process::{Command, ExitCode},
 };
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const USAGE: &str = "poly 0.1.0\n  poly check PROJECT/poly.json\n  poly eject PROJECT/poly.json NEW-DIR\n  poly build PROJECT/poly.json PROFILE NEW-DIR\n  poly check MODULE.poly\n  poly read MODULE.poly [MEMBER]\n  poly expand FILE.poly NEW-DIR.poly\n  poly collapse DIR.poly NEW-FILE.poly\n  poly eject MODULE.poly NEW-DIR\n  poly build MODULE.poly NEW-DIR";
+const USAGE: &str = "poly 0.1.0\n  poly check PROJECT/poly.json\n  poly eject PROJECT/poly.json NEW-DIR\n  poly build [PROJECT/poly.json] PROFILE OUT-DIR\n  poly check MODULE.poly\n  poly read MODULE.poly [MEMBER]\n  poly expand FILE.poly NEW-DIR.poly\n  poly collapse DIR.poly NEW-FILE.poly\n  poly eject MODULE.poly NEW-DIR\n  poly build MODULE.poly NEW-DIR";
 
 fn fresh_dir(path: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     fs::create_dir(path)
@@ -67,6 +67,15 @@ fn run(args: &[String]) -> Result<()> {
         println!("poly {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    if args.len() == 3
+        && args[0] == "build"
+        && !args[1].ends_with(".poly")
+        && !args[1].ends_with(".json")
+    {
+        let mut with_manifest = vec![args[0].clone(), "poly.json".into()];
+        with_manifest.extend_from_slice(&args[1..]);
+        return run(&with_manifest);
+    }
     let [command, source, rest @ ..] = args else {
         return Err(USAGE.into());
     };
@@ -75,12 +84,16 @@ fn run(args: &[String]) -> Result<()> {
         let plan = project::resolve(src)?;
         return match (command.as_str(), rest) {
             ("check", []) => {
-                println!("OK {source} ({} profiles)", plan.profiles.len());
+                println!(
+                    "OK {source} ({} profiles; {})",
+                    plan.profiles.len(),
+                    plan.summary()
+                );
                 Ok(())
             }
             ("build", [profile, dest]) => project::build(&plan, profile, Path::new(dest)),
             ("eject", [dest]) => fresh_dir(Path::new(dest), |root| project::write(&plan, root)),
-            _ => Err("expected check, eject NEW-DIR or build PROFILE NEW-DIR".into()),
+            _ => Err("expected check, eject NEW-DIR or build PROFILE OUT-DIR".into()),
         };
     }
     let module = module::load(src)?;

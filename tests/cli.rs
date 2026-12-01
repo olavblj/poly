@@ -230,3 +230,212 @@ fn project_checks_reachable_views_and_adapter_contracts() {
         assert!(!t.0.join("invalid-output").exists());
     }
 }
+
+/// A three-feature desktop-style project: two entries sharing a library module, a support
+/// directory with a cache folder, and a build command that leaves a product behind.
+fn multi_feature(t: &Temp) -> serde_json::Value {
+    use serde_json::json;
+    for (dir, json, view) in [
+        (
+            "Home.poly",
+            r#"{"requires":["store"],"uses":["kit"]}"#,
+            "home",
+        ),
+        ("Inbox.poly", r#"{"requires":[],"uses":["kit"]}"#, "inbox"),
+        ("Kit.poly", r#"{"requires":["store"]}"#, "kit"),
+    ] {
+        fs::create_dir(t.0.join(dir)).unwrap();
+        fs::write(t.0.join(dir).join("module.json"), json).unwrap();
+        fs::write(t.0.join(dir).join("web.html"), format!("<p>{view}</p>\n")).unwrap();
+    }
+    fs::create_dir_all(t.0.join("host/src")).unwrap();
+    fs::create_dir_all(t.0.join("host/target/debug")).unwrap();
+    fs::write(t.0.join("host/target/CACHEDIR.TAG"), "Signature").unwrap();
+    fs::write(t.0.join("host/target/debug/big"), "cache").unwrap();
+    fs::write(t.0.join("host/.DS_Store"), "x").unwrap();
+    fs::write(t.0.join("host/src/main.rs"), "fn main() {}\n").unwrap();
+    fs::write(t.0.join("host/src/extra.rs"), "\n").unwrap();
+    fs::write(
+        t.0.join("build.sh"),
+        "echo built >> product.txt\nls web > web-files.txt\n",
+    )
+    .unwrap();
+    json!({
+        "version": 1,
+        "modules": {"home": "Home.poly", "inbox": "Inbox.poly", "kit": "Kit.poly"},
+        "adapters": {"memory": {"provides": "store", "hosts": ["browser"]}},
+        "profiles": {"web": {
+            "target": "web", "host": "browser",
+            "entries": ["home", "inbox"],
+            "bindings": {"store": "memory"},
+            "build": ["sh", "support/build.sh"]
+        }},
+        "support": ["build.sh", "host/"]
+    })
+}
+
+#[test]
+fn project_compiles_libraries_under_unique_names_and_copies_support_directories() {
+    let t = Temp::new();
+    let manifest = multi_feature(&t);
+    fs::write(t.0.join("poly.json"), manifest.to_string()).unwrap();
+    let out = t.invoke(&["check", "poly.json"], true).stdout;
+    assert!(
+        String::from_utf8_lossy(&out).contains("web: 2 entries + 1 library"),
+        "{}",
+        String::from_utf8_lossy(&out)
+    );
+    t.invoke(&["eject", "poly.json", "src"], true);
+    let files: Vec<_> = tree(&t.0.join("src")).into_keys().collect();
+    let expected: Vec<PathBuf> = [
+        "support/build.sh",
+        "support/host/src/extra.rs",
+        "support/host/src/main.rs",
+        "web/home.html",
+        "web/inbox.html",
+        "web/kit.html",
+        "web/profile.json",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
+    assert_eq!(files, expected);
+    let profile: serde_json::Value =
+        serde_json::from_slice(&fs::read(t.0.join("src/web/profile.json")).unwrap()).unwrap();
+    assert_eq!(profile["libraries"], serde_json::json!(["kit"]));
+    // An ejected tree is an independent project: it is never a build target.
+    t.invoke(&["build", "poly.json", "web", "src"], false);
+}
+
+#[test]
+fn project_reports_missing_reachable_views_and_bad_support() {
+    use serde_json::json;
+    let t = Temp::new();
+    let base = multi_feature(&t);
+    let check = |cfg: &serde_json::Value, message: &str| {
+        fs::write(t.0.join("poly.json"), cfg.to_string()).unwrap();
+        let err = t.invoke(&["check", "poly.json"], false).stderr;
+        let err = String::from_utf8_lossy(&err);
+        assert!(err.contains(message), "expected {message:?} in {err}");
+    };
+    fs::remove_file(t.0.join("Kit.poly/web.html")).unwrap();
+    check(&base, "web -> home -> kit: missing web.html");
+    fs::write(t.0.join("Kit.poly/web.html"), "kit\n").unwrap();
+    fs::write(t.0.join("Kit.poly/module.json"), r#"{"requires":["mail"]}"#).unwrap();
+    check(&base, "web -> home -> kit: missing binding for mail");
+    fs::write(
+        t.0.join("Kit.poly/module.json"),
+        r#"{"requires":[],"uses":["nope"]}"#,
+    )
+    .unwrap();
+    check(&base, "kit/module.json: uses unknown module nope");
+    // A library that uses its user back is fine: each module is compiled once.
+    fs::write(
+        t.0.join("Kit.poly/module.json"),
+        r#"{"requires":[],"uses":["home"]}"#,
+    )
+    .unwrap();
+    fs::write(t.0.join("poly.json"), base.to_string()).unwrap();
+    t.invoke(&["check", "poly.json"], true);
+    fs::write(t.0.join("Kit.poly/module.json"), r#"{"requires":[]}"#).unwrap();
+    let mut other = base.clone();
+    other["profiles"]["web"]["entries"] = json!(["inbox"]);
+    check(
+        &other,
+        "web: unused binding store (no reachable module requires it)",
+    );
+    let mut missing = base.clone();
+    missing["support"] = json!(["host/src/gone.rs"]);
+    check(&missing, "support path host/src/gone.rs");
+    let mut twice = base.clone();
+    twice["support"] = json!(["host", "host/src/main.rs"]);
+    check(&twice, "support file host/src/main.rs is listed twice");
+    let mut escape = base;
+    escape["support"] = json!(["../escape"]);
+    check(&escape, "invalid support path ../escape");
+}
+
+#[test]
+fn project_rebuilds_in_place_and_keeps_build_products() {
+    let t = Temp::new();
+    fs::write(t.0.join("poly.json"), multi_feature(&t).to_string()).unwrap();
+    t.invoke(&["build", "poly.json", "web", "out"], true);
+    assert_eq!(
+        fs::read_to_string(t.0.join("out/product.txt")).unwrap(),
+        "built\n"
+    );
+    assert!(t.0.join("out/.poly-output").exists());
+    let kept = fs::metadata(t.0.join("out/web/inbox.html"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    // Change one view (and so profile.json), drop the library, rebuild into the same folder (manifest defaulted).
+    fs::write(t.0.join("Home.poly/web.html"), "<p>home 2</p>\n").unwrap();
+    fs::write(
+        t.0.join("Home.poly/module.json"),
+        r#"{"requires":["store"]}"#,
+    )
+    .unwrap();
+    fs::write(t.0.join("Inbox.poly/module.json"), r#"{"requires":[]}"#).unwrap();
+    let err = t.invoke(&["build", "web", "out"], true).stderr;
+    assert!(
+        String::from_utf8_lossy(&err).contains("2 written, 1 removed"),
+        "{}",
+        String::from_utf8_lossy(&err)
+    );
+    assert_eq!(
+        fs::read_to_string(t.0.join("out/product.txt")).unwrap(),
+        "built\nbuilt\n"
+    );
+    assert_eq!(
+        fs::read_to_string(t.0.join("out/web/home.html")).unwrap(),
+        "<p>home 2</p>\n"
+    );
+    assert!(!t.0.join("out/web/kit.html").exists());
+    assert_eq!(
+        fs::metadata(t.0.join("out/web/inbox.html"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        kept
+    );
+    // Hand edits in the output block the update and survive it.
+    fs::write(t.0.join("out/web/home.html"), "patched").unwrap();
+    let err = t.invoke(&["build", "web", "out"], false).stderr;
+    assert!(String::from_utf8_lossy(&err).contains("web/home.html"));
+    assert_eq!(
+        fs::read_to_string(t.0.join("out/web/home.html")).unwrap(),
+        "patched"
+    );
+    // Existing folders poly did not create are refused untouched; empty ones are fine.
+    fs::create_dir(t.0.join("mine")).unwrap();
+    fs::write(t.0.join("mine/notes"), "keep").unwrap();
+    t.invoke(&["build", "web", "mine"], false);
+    assert_eq!(tree(&t.0.join("mine")).len(), 1);
+    fs::create_dir(t.0.join("empty")).unwrap();
+    t.invoke(&["build", "web", "empty"], true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let script = t.0.join("tool.sh");
+        fs::write(&script, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut cfg = multi_feature_manifest_with(&t, "tool.sh");
+        cfg["profiles"]["web"]["build"] = serde_json::json!(["support/tool.sh"]);
+        fs::write(t.0.join("poly.json"), cfg.to_string()).unwrap();
+        t.invoke(&["build", "web", "exec"], true);
+        let mode = fs::metadata(t.0.join("exec/support/tool.sh"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o111, 0o111);
+    }
+}
+
+#[cfg(unix)]
+fn multi_feature_manifest_with(t: &Temp, extra: &str) -> serde_json::Value {
+    let mut cfg: serde_json::Value =
+        serde_json::from_slice(&fs::read(t.0.join("poly.json")).unwrap()).unwrap();
+    cfg["support"].as_array_mut().unwrap().push(extra.into());
+    cfg
+}

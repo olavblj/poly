@@ -194,8 +194,7 @@ fn main() -> Result<()> {
         ("list", []) => println!("{}", serde_json::to_string(&ws.store.list()?)?),
         ("save", [id]) => ws.bookmark(id)?,
         ("serve", []) if profile.target == "web" => {
-            let html =
-                fs::read_to_string(Path::new(path).with_file_name("bookmarks").join("web.html"))?;
+            let html = fs::read_to_string(Path::new(path).with_file_name("bookmarks.html"))?;
             let port: u16 = env::var("PORT").unwrap_or_else(|_| "8080".into()).parse()?;
             let server = Server::http(("127.0.0.1", port)).map_err(|e| e.to_string())?;
             println!("http://{}", server.server_addr());

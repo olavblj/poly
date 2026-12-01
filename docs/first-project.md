@@ -58,7 +58,7 @@ poly check
 poly eject poly.json site
 ```
 
-Expect `OK poly.json (1 profiles)`. Open `site/reader/books/web.html` in a browser to see the list. This static page is ready after ejection. For an app that needs compilation, add a build command to its profile. The [catalog manifest](../examples/catalog/poly.json) shows a working example.
+Expect `OK poly.json (1 profiles; reader: 1 entry)`. Open `site/reader/books.html` in a browser to see the list. This static page is ready after ejection. For an app that needs compilation, add a build command to its profile. The [catalog manifest](../examples/catalog/poly.json) shows a working example.
 
 ## 3. See target validation in action
 

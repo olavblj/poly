@@ -61,12 +61,9 @@
     }
   },
   "support": [
-    "host/Cargo.toml",
-    "host/Cargo.lock",
-    "host/src/main.rs",
-    "catalog.py",
     "Makefile",
-    "public/items/atlas",
-    "public/items/field-guide"
+    "catalog.py",
+    "host",
+    "public"
   ]
 }

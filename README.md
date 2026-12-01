@@ -17,7 +17,7 @@ poly read examples/catalog/Bookmarks.poly module.json
 poly eject examples/catalog/poly.json catalog-source
 ```
 
-The check prints `OK examples/catalog/poly.json (2 profiles)`. Open `catalog-source/mac/profile.json` and `catalog-source/web/profile.json` to see how the same feature gets different storage bindings. The ejected tree also contains the views and shared Rust host. This exercise works without a database or platform SDK. Use a fresh output directory each time.
+The check prints `OK examples/catalog/poly.json (2 profiles; mac: 1 entry, web: 1 entry)`. Open `catalog-source/mac/profile.json` and `catalog-source/web/profile.json` to see how the same feature gets different storage bindings. The ejected tree also contains each view as `PROFILE/FEATURE.EXT` and the shared Rust host under `support/`. This exercise works without a database or platform SDK. Eject into a new directory each time; `poly build` instead updates its own earlier output in place.
 
 ## Where to go next
 

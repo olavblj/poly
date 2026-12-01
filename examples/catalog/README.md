@@ -36,7 +36,7 @@ Open the loopback URL it prints and save `atlas` or `field-guide`. Save an item 
 
 ## Manifest and module contracts
 
-[poly.json](poly.json) maps feature names to packed files or expanded directories. Each profile declares its target, its execution host, its entry features, service bindings and an optional build command. The command is an argument array executed from the ejected directory. Build only trusted projects. Support files are explicitly listed, copied verbatim under support/ and available to all profiles.
+[poly.json](poly.json) maps feature names to packed files or expanded directories. Each profile declares its target, its execution host, its entry features, service bindings and an optional build command. The command is an argument array executed from the ejected directory. Build only trusted projects. Support files and directories are listed explicitly, copied verbatim under support/ and available to all profiles. Listing `host` copies the whole crate except hidden entries and Cargo's target/ cache.
 
 A v2 feature starts with module.json containing a `requires` list. It can then supply any subset of macos.swift, windows.cs, linux.rs, web.html and server.rs. Compact v2 modules use the header `poly 2`, this same member order and the v1 escaping and separator rules. The original v1 Counter module and its commands remain supported.
 
