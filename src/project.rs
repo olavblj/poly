@@ -18,9 +18,25 @@ struct Project {
     version: u32,
     #[serde(default)]
     support: Vec<String>,
-    modules: Map<String>,
+    #[serde(default)]
+    modules: Modules,
     adapters: Map<Adapter>,
     profiles: Map<Profile>,
+}
+
+/// Either an explicit `{"id": "Path.poly"}` map or glob patterns that discover modules, with
+/// ids derived from file names (`DeliveryPage.poly` -> `delivery-page`).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Modules {
+    Named(Map<String>),
+    Discover(Vec<String>),
+}
+
+impl Default for Modules {
+    fn default() -> Self {
+        Self::Discover(vec!["*.poly".into()])
+    }
 }
 
 #[derive(Deserialize)]
@@ -99,6 +115,8 @@ pub struct Resolved {
 }
 pub struct Plan {
     pub profiles: Map<Resolved>,
+    /// Modules no profile compiles, usually a feature someone forgot to add.
+    pub unused: Vec<String>,
     sources: Vec<PathBuf>,
     support: Map<File>,
 }
@@ -144,6 +162,140 @@ fn executable(meta: &fs::Metadata) -> bool {
     }
 }
 
+fn pattern(s: &str) -> bool {
+    s.contains(['*', '?'])
+}
+
+/// Matches one name against a pattern where `*` is any run of characters and `?` one character.
+fn matches(pattern: &str, name: &str) -> bool {
+    let (p, n): (Vec<char>, Vec<char>) = (pattern.chars().collect(), name.chars().collect());
+    let (mut pi, mut ni, mut star, mut mark) = (0, 0, None, 0);
+    while ni < n.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == n[ni]) {
+            pi += 1;
+            ni += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            pi += 1;
+            mark = ni;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            ni = mark;
+        } else {
+            return false;
+        }
+    }
+    p[pi..].iter().all(|&c| c == '*')
+}
+
+/// A directory poly never descends into: caches (CACHEDIR.TAG, e.g. Cargo's target/) and build
+/// outputs (.poly-output).
+fn skipped(dir: &Path) -> bool {
+    dir.is_dir() && (dir.join("CACHEDIR.TAG").exists() || dir.join(MARKER).exists())
+}
+
+fn listing(root: &Path, rel: &str) -> Result<Vec<String>> {
+    let dir = if rel.is_empty() {
+        root.to_owned()
+    } else {
+        root.join(rel)
+    };
+    let mut names = Vec::new();
+    for entry in at(fs::read_dir(&dir), format!("directory {}", dir.display()))? {
+        let name = entry?.file_name();
+        let name = name
+            .into_string()
+            .map_err(|n| format!("{rel}/{n:?} is not UTF-8"))?;
+        if name.chars().any(|c| c.is_control() || c == '\\') {
+            return Err(format!("{rel}/{name:?} has an unsupported name").into());
+        }
+        names.push(name);
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Expands a project-relative glob (`*`, `?`, and `**` for any number of directories) into the
+/// existing paths it matches. Hidden names match only a segment that starts with a dot.
+fn expand(root: &Path, glob: &str) -> Result<Vec<String>> {
+    fn walk(root: &Path, base: &str, segs: &[&str], out: &mut Vec<String>) -> Result<()> {
+        let Some((&seg, rest)) = segs.split_first() else {
+            out.push(base.to_owned());
+            return Ok(());
+        };
+        let join = |name: &str| {
+            if base.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{base}/{name}")
+            }
+        };
+        if !base.is_empty() && !root.join(base).is_dir() {
+            return Ok(());
+        }
+        if seg == "**" {
+            walk(root, base, rest, out)?;
+            for name in listing(root, base)? {
+                let child = join(&name);
+                if !name.starts_with('.')
+                    && root.join(&child).is_dir()
+                    && !skipped(&root.join(&child))
+                {
+                    walk(root, &child, segs, out)?;
+                }
+            }
+            return Ok(());
+        }
+        if !pattern(seg) {
+            let child = join(seg);
+            if root.join(&child).exists() {
+                walk(root, &child, rest, out)?;
+            }
+            return Ok(());
+        }
+        for name in listing(root, base)? {
+            let child = join(&name);
+            if (name.starts_with('.') && !seg.starts_with('.')) || skipped(&root.join(&child)) {
+                continue;
+            }
+            if matches(seg, &name) {
+                walk(root, &child, rest, out)?;
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(root, "", &glob.split('/').collect::<Vec<_>>(), &mut out)?;
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// `DeliveryPage.poly` -> `delivery-page`, `HTTPCache.poly` -> `http-cache`.
+fn derive_id(stem: &str) -> String {
+    let chars: Vec<char> = stem.chars().collect();
+    let mut out = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        if c.is_ascii_uppercase() && i > 0 {
+            let prev = chars[i - 1];
+            let next_lower = chars.get(i + 1).is_some_and(|n| n.is_ascii_lowercase());
+            if prev.is_ascii_lowercase()
+                || prev.is_ascii_digit()
+                || (prev.is_ascii_uppercase() && next_lower)
+            {
+                out.push('-');
+            }
+        }
+        out.push(if c == '_' {
+            '-'
+        } else {
+            c.to_ascii_lowercase()
+        });
+    }
+    out
+}
+
 /// Copies one support entry. A directory is copied recursively, skipping hidden entries, cache
 /// directories (those with a CACHEDIR.TAG, such as Cargo's target/) and earlier build outputs.
 fn add_support(root: &Path, rel: &str, listed: &str, out: &mut Map<File>) -> Result<()> {
@@ -169,30 +321,54 @@ fn add_support(root: &Path, rel: &str, listed: &str, out: &mut Map<File>) -> Res
     if !meta.is_dir() {
         return Err(format!("support path {rel} is not a file or directory").into());
     }
-    let mut names = Vec::new();
-    for entry in at(fs::read_dir(&path), format!("support directory {rel}"))? {
-        let name = entry?.file_name();
-        let name = name
-            .into_string()
-            .map_err(|n| format!("support path {rel}/{n:?} is not UTF-8"))?;
-        if name.starts_with('.') {
-            continue;
-        }
-        if name.chars().any(|c| c.is_control() || c == '\\') {
-            return Err(format!("support path {rel}/{name:?} has an unsupported name").into());
-        }
-        names.push(name);
-    }
-    names.sort();
-    for name in names {
+    for name in listing(root, rel)? {
         let child = format!("{rel}/{name}");
-        let dir = root.join(&child);
-        if dir.is_dir() && (dir.join("CACHEDIR.TAG").exists() || dir.join(MARKER).exists()) {
+        if name.starts_with('.') || skipped(&root.join(&child)) {
             continue;
         }
         add_support(root, &child, listed, out)?;
     }
     Ok(())
+}
+
+/// Expands a profile's entry list: plain ids are kept in order, `*`/`?` patterns add every
+/// matching non-library module (sorted), and `!pattern` removes matches.
+fn select<T>(
+    profile: &str,
+    items: &[String],
+    modules: &Map<T>,
+    libraries: &BTreeSet<&str>,
+) -> Result<Vec<String>> {
+    let mut entries: Vec<String> = Vec::new();
+    let mut excluded = Vec::new();
+    for item in items {
+        if let Some(glob) = item.strip_prefix('!') {
+            excluded.push(glob);
+        } else if pattern(item) {
+            let found: Vec<_> = modules
+                .keys()
+                .filter(|m| matches(item, m) && !libraries.contains(m.as_str()))
+                .collect();
+            if found.is_empty() {
+                return Err(format!("{profile}: entry pattern {item} matches no feature").into());
+            }
+            for m in found {
+                if !entries.contains(m) {
+                    entries.push(m.clone());
+                }
+            }
+        } else {
+            entries.push(item.clone());
+        }
+    }
+    for glob in excluded {
+        let before = entries.len();
+        entries.retain(|e| !matches(glob, e));
+        if entries.len() == before {
+            return Err(format!("{profile}: exclusion !{glob} matches no entry").into());
+        }
+    }
+    Ok(entries)
 }
 
 pub fn resolve(path: &Path) -> Result<Plan> {
@@ -209,11 +385,62 @@ pub fn resolve(path: &Path) -> Result<Plan> {
         if !relative(rel) {
             return Err(format!("invalid support path {listed}").into());
         }
-        add_support(&root, rel, rel, &mut support)?;
+        if pattern(rel) {
+            let found = expand(&root, rel)?;
+            if found.is_empty() {
+                return Err(format!("support pattern {listed} matches nothing").into());
+            }
+            for path in found {
+                add_support(&root, &path, rel, &mut support)?;
+            }
+        } else {
+            add_support(&root, rel, rel, &mut support)?;
+        }
     }
+    let named = match project.modules {
+        Modules::Named(named) => named,
+        Modules::Discover(globs) => {
+            let mut named = Map::new();
+            for glob in globs {
+                if !relative(&glob) {
+                    return Err(format!("invalid module pattern {glob}").into());
+                }
+                let found: Vec<_> = expand(&root, &glob)?
+                    .into_iter()
+                    .filter(|p| p.ends_with(".poly"))
+                    .collect();
+                if found.is_empty() && glob != "*.poly" {
+                    return Err(format!("module pattern {glob} matches no .poly module").into());
+                }
+                for rel in found {
+                    let file = rel.rsplit('/').next().unwrap();
+                    let derived = derive_id(file.strip_suffix(".poly").unwrap());
+                    if !id(&derived) {
+                        return Err(format!(
+                            "cannot derive a module id from {rel}; rename it or list modules explicitly"
+                        )
+                        .into());
+                    }
+                    if let Some(other) = named.insert(derived.clone(), rel.clone()) {
+                        return Err(format!(
+                            "modules {other} and {rel} both have the id {derived}"
+                        )
+                        .into());
+                    }
+                }
+            }
+            if named.is_empty() {
+                return Err(
+                    "no modules: add *.poly modules next to poly.json or list them under modules"
+                        .into(),
+                );
+            }
+            named
+        }
+    };
     let mut modules = Map::new();
     let mut sources = Vec::new();
-    for (name, rel) in project.modules {
+    for (name, rel) in named {
         if !id(&name) || !relative(&rel) {
             return Err(format!("invalid module {name}: {rel}").into());
         }
@@ -224,9 +451,9 @@ pub fn resolve(path: &Path) -> Result<Plan> {
         }
         sources.push(real);
         let data = module::load(&src).map_err(|e| format!("module {name} ({rel}): {e}"))?;
-        let descriptor = data
-            .get("module.json")
-            .ok_or_else(|| format!("{name} requires a v2 module descriptor"))?;
+        let descriptor = data.get("module.json").ok_or_else(|| {
+            format!("module {name} ({rel}) has no module.json; configured projects need v2 modules")
+        })?;
         let feature: Feature =
             serde_json::from_str(descriptor).map_err(|e| format!("{name}/module.json: {e}"))?;
         modules.insert(name, (data, feature));
@@ -236,8 +463,15 @@ pub fn resolve(path: &Path) -> Result<Plan> {
             return Err(format!("{name}/module.json: uses unknown module {missing}").into());
         }
     }
+    // Modules another module uses are libraries: wildcard entries leave them out.
+    let libraries: BTreeSet<&str> = modules
+        .iter()
+        .flat_map(|(n, (_, f))| f.uses.iter().filter(move |u| *u != n))
+        .map(String::as_str)
+        .collect();
     let mut profiles = Map::new();
-    for (name, profile) in project.profiles {
+    for (name, mut profile) in project.profiles {
+        profile.entries = select(&name, &profile.entries, &modules, &libraries)?;
         if !id(&name) || name == "support" || profile.entries.is_empty() {
             return Err(format!("invalid or empty profile {name}").into());
         }
@@ -339,8 +573,18 @@ pub fn resolve(path: &Path) -> Result<Plan> {
             },
         );
     }
+    let unused = modules
+        .keys()
+        .filter(|m| {
+            !profiles
+                .values()
+                .any(|r: &Resolved| r.views.contains_key(*m))
+        })
+        .cloned()
+        .collect();
     Ok(Plan {
         profiles,
+        unused,
         support,
         sources,
     })
@@ -740,5 +984,25 @@ mod tests {
         assert!(!other.join("x").exists());
         fs::remove_dir_all(&root).unwrap();
         fs::remove_dir_all(&other).unwrap();
+    }
+
+    #[test]
+    fn ids_and_patterns() {
+        for (stem, id) in [
+            ("DeliveryPage", "delivery-page"),
+            ("MacExtras", "mac-extras"),
+            ("HTTPCache", "http-cache"),
+            ("shell", "shell"),
+            ("Page2Up", "page2-up"),
+            ("plugin_page", "plugin-page"),
+        ] {
+            assert_eq!(derive_id(stem), id);
+        }
+        assert!(matches("*", "x"));
+        assert!(matches("*.poly", "A.poly"));
+        assert!(!matches("*.poly", "A.polyx"));
+        assert!(matches("re*-page", "requests-page"));
+        assert!(matches("a?c", "abc"));
+        assert!(!matches("a?c", "ac"));
     }
 }

@@ -7,10 +7,10 @@ A configured project has a file named `poly.json`. Paths in that manifest are re
 | Field | Meaning |
 | --- | --- |
 | `version` | Required integer. The supported project schema version is `1`. |
-| `modules` | Object mapping feature IDs to v2 `.poly` files or directories inside the project. Each declared module must load and contain a valid descriptor. |
+| `modules` | Optional. Either an object mapping feature IDs to v2 `.poly` files or directories inside the project, or an array of glob patterns that discover them, such as `["*.poly", "features/*.poly"]`. Omitted means `["*.poly"]`: every module next to `poly.json`. A discovered module's ID comes from its file name: `DeliveryPage.poly` is `delivery-page`, `HTTPCache.poly` is `http-cache`. Two files with the same ID are an error. Every module, declared or discovered, must load and contain a valid descriptor. |
 | `adapters` | Object mapping adapter names to declarations. Each declaration has a `provides` service name and a `hosts` array. Use `{}` for an app with no adapters. |
 | `profiles` | Nonempty object mapping profile names to target configurations. Poly validates every profile, including when building just one. |
-| `support` | Optional array of project-relative files or directories: build scripts, shared host code, manifests, lockfiles, assets. Poly copies them under `support/` in the output, keeping the executable bit. A directory is copied recursively, skipping hidden entries (`.git`, `.DS_Store`), cache directories marked with a `CACHEDIR.TAG` (such as Cargo's `target/`) and earlier `poly build` outputs. Listing `host` instead of each `host/src/*.rs` means a new source file cannot be forgotten. A file reached twice is an error. |
+| `support` | Optional array of project-relative files, directories or glob patterns (`assets/fonts/*.ttf`, `host/src/**/*.rs`; a pattern matching nothing is an error): build scripts, shared host code, manifests, lockfiles, assets. Poly copies them under `support/` in the output, keeping the executable bit. A directory is copied recursively, skipping hidden entries (`.git`, `.DS_Store`), cache directories marked with a `CACHEDIR.TAG` (such as Cargo's `target/`) and earlier `poly build` outputs. Listing `host` instead of each `host/src/*.rs` means a new source file cannot be forgotten. A file reached twice is an error. |
 
 Feature IDs and profile names start with a lowercase ASCII letter, followed by lowercase letters, digits, or hyphens. Avoid Windows device names such as `con`, `nul`, `com1`, and `lpt1`. The profile name `support` is reserved. Use forward slashes for portable paths. Unknown manifest fields are errors.
 
@@ -20,7 +20,7 @@ Feature IDs and profile names start with a lowercase ASCII letter, followed by l
 | --- | --- |
 | `target` | Selects the source member for each entry, as shown below. |
 | `host` | Execution environment used to validate this profile's adapter bindings. |
-| `entries` | Nonempty array of distinct feature IDs exposed by this profile. Each needs a nonempty target member. |
+| `entries` | Nonempty array of the features this profile exposes. An item is a feature ID, a pattern over IDs (`"*"`, `"requests*"`) or an exclusion (`"!guide"`). IDs keep their order; a pattern adds every matching module, sorted, except libraries (modules another module `uses`); exclusions apply last. `profile.json` records the resolved list. Each entry needs a nonempty target member. A pattern or exclusion that matches nothing is an error. |
 | `bindings` | Maps each service required by any entry to an adapter name. Every required service needs a binding. Unused bindings are errors. |
 | `build` | Optional argument array, for example `["make", "-C", "support", "mac"]`. Required by the build command. The first element names the executable. The remaining elements are passed directly as arguments with the ejected root as the working directory. |
 
@@ -77,11 +77,11 @@ For each profile, open `PROFILE/profile.json` for the resolved target, host, ent
 A SwiftUI app with many features compiles every feature of its profile into one executable. Give each feature its own module with `macos.swift`, put shared models and design primitives in library modules the features `use`, and list the Rust host and bundle inputs as support directories:
 
 ```json
-"modules": {"shell": "Shell.poly", "inbox": "Inbox.poly", "ledger": "Ledger.poly", "theme": "Theme.poly"},
+"profiles": {"mac": {"target": "macos", "host": "desktop", "entries": ["*"], "...": "..."}},
 "support": ["Makefile", "host", "bundle"]
 ```
 
-with `Inbox.poly/module.json` set to `{"requires":["ledger"],"uses":["ledger","theme"]}`. A Makefile run from `support/` can compile everything with real file dependencies, so a rebuild into the same output compiles only when a Swift file changed:
+with no `modules` list (every `*.poly` folder is a module) and `Inbox.poly/module.json` set to `{"requires":["ledger"],"uses":["ledger","theme"]}`. Adding a feature is then adding one folder: nothing central changes, so features built on parallel branches merge without conflicts, and `poly check` still reports a feature without `macos.swift`, a `uses` of an unknown module or a missing binding. `poly check` also notes modules that no profile compiles. A Makefile run from `support/` can compile everything with real file dependencies, so a rebuild into the same output compiles only when a Swift file changed:
 
 ```make
 SWIFT := $(wildcard ../mac/*.swift)
@@ -100,6 +100,9 @@ SWIFT := $(wildcard ../mac/*.swift)
 | `incompatible adapter …` | Check both the adapter's provided service and the profile host against its allowed hosts. |
 | `unused binding store` | Compare the binding names with the union of requirements across the profile's entries and their libraries. |
 | `mac -> home -> kit: missing macos.swift` | The library kit is reached from the entry home through `uses`. Supply its member or remove the dependency. |
+| `web: entry pattern x* matches no feature` / `exclusion !x matches no entry` | Fix the pattern, or the module's file name it is derived from. |
+| `modules A.poly and a.poly both have the id a` | Rename one, or list modules explicitly. |
+| `note: module x is not compiled into any profile` | A module no profile reaches. Add it to an entry list, `use` it, or delete it. |
 | `kit/module.json: uses unknown module x` | Declare the module under `modules`, or fix the name. |
 | `support path host/src/x.rs: No such file or directory` | A listed support path is missing. Fix the list, or list the containing directory. |
 | `no build command configured` | Eject a ready-to-use static project, or supply a build argument array for this profile. |

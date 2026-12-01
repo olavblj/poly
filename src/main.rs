@@ -84,6 +84,9 @@ fn run(args: &[String]) -> Result<()> {
         let plan = project::resolve(src)?;
         return match (command.as_str(), rest) {
             ("check", []) => {
+                for module in &plan.unused {
+                    eprintln!("poly: note: module {module} is not compiled into any profile");
+                }
                 println!(
                     "OK {source} ({} profiles; {})",
                     plan.profiles.len(),

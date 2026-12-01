@@ -51,7 +51,7 @@ Create `poly.json` next to the `Books.poly` directory:
 }
 ```
 
-Here `reader` is a profile name you choose. The target `web` tells Poly which member to look for. The host `browser` tells it where this profile's services must be usable.
+Here `reader` is a profile name you choose. The `modules` line is optional: without it Poly uses every `*.poly` next to `poly.json` and names `Books.poly` `books`. This tutorial keeps it because step 4 adds more `.poly` copies of the same feature. The target `web` tells Poly which member to look for. The host `browser` tells it where this profile's services must be usable.
 
 ```sh
 poly check

@@ -439,3 +439,89 @@ fn multi_feature_manifest_with(t: &Temp, extra: &str) -> serde_json::Value {
     cfg["support"].as_array_mut().unwrap().push(extra.into());
     cfg
 }
+
+#[test]
+fn project_discovers_modules_and_expands_entry_and_support_patterns() {
+    use serde_json::json;
+    let t = Temp::new();
+    let mut cfg = multi_feature(&t);
+    fs::remove_dir_all(t.0.join("A.poly")).unwrap();
+    fs::rename(t.0.join("Inbox.poly"), t.0.join("MailInbox.poly")).unwrap();
+    fs::create_dir_all(t.0.join("assets/fonts")).unwrap();
+    fs::write(t.0.join("assets/fonts/A.ttf"), "a").unwrap();
+    fs::write(t.0.join("assets/fonts/notes.txt"), "n").unwrap();
+    // No modules list: every *.poly next to poly.json, ids from file names.
+    cfg.as_object_mut().unwrap().remove("modules");
+    cfg["profiles"]["web"]["entries"] = json!(["*"]);
+    cfg["support"] = json!(["build.sh", "host/src/**/*.rs", "assets/fonts/*.ttf"]);
+    let write =
+        |cfg: &serde_json::Value| fs::write(t.0.join("poly.json"), cfg.to_string()).unwrap();
+    write(&cfg);
+    let out = t.invoke(&["check"], true);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("web: 2 entries + 1 library"), "{stdout}");
+    t.invoke(&["eject", "poly.json", "src"], true);
+    let files: Vec<_> = tree(&t.0.join("src")).into_keys().collect();
+    let expected: Vec<PathBuf> = [
+        "support/assets/fonts/A.ttf",
+        "support/build.sh",
+        "support/host/src/extra.rs",
+        "support/host/src/main.rs",
+        "web/home.html",
+        "web/kit.html",
+        "web/mail-inbox.html",
+        "web/profile.json",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
+    assert_eq!(files, expected);
+    let profile: serde_json::Value =
+        serde_json::from_slice(&fs::read(t.0.join("src/web/profile.json")).unwrap()).unwrap();
+    assert_eq!(profile["entries"], json!(["home", "mail-inbox"]));
+    assert_eq!(profile["libraries"], json!(["kit"]));
+    // A new feature directory is picked up without touching poly.json.
+    fs::create_dir(t.0.join("Zed.poly")).unwrap();
+    fs::write(t.0.join("Zed.poly/module.json"), r#"{"requires":[]}"#).unwrap();
+    let err = t.invoke(&["check"], false).stderr;
+    assert!(String::from_utf8_lossy(&err).contains("web -> zed: missing web.html"));
+    // Exclusions, and a note for modules no profile compiles.
+    cfg["profiles"]["web"]["entries"] = json!(["*", "!zed"]);
+    write(&cfg);
+    let out = t.invoke(&["check"], true);
+    assert!(String::from_utf8_lossy(&out.stderr)
+        .contains("module zed is not compiled into any profile"));
+    let check_err = |cfg: &serde_json::Value, message: &str| {
+        write(cfg);
+        let err = t.invoke(&["check"], false).stderr;
+        let err = String::from_utf8_lossy(&err);
+        assert!(err.contains(message), "expected {message:?} in {err}");
+    };
+    let mut bad = cfg.clone();
+    bad["profiles"]["web"]["entries"] = json!(["*", "!nothing"]);
+    check_err(&bad, "web: exclusion !nothing matches no entry");
+    bad["profiles"]["web"]["entries"] = json!(["x*"]);
+    check_err(&bad, "web: entry pattern x* matches no feature");
+    bad = cfg.clone();
+    bad["support"] = json!(["fonts/*.otf"]);
+    check_err(&bad, "support pattern fonts/*.otf matches nothing");
+    bad = cfg.clone();
+    bad["modules"] = json!(["features/*.poly"]);
+    check_err(
+        &bad,
+        "module pattern features/*.poly matches no .poly module",
+    );
+    fs::create_dir(t.0.join("mail_inbox.poly")).unwrap();
+    check_err(&cfg, "both have the id mail-inbox");
+    fs::remove_dir(t.0.join("mail_inbox.poly")).unwrap();
+    // Explicit modules maps keep working, and a module list can point into folders.
+    fs::create_dir(t.0.join("features")).unwrap();
+    fs::rename(t.0.join("Zed.poly"), t.0.join("features/Zed.poly")).unwrap();
+    fs::write(t.0.join("features/Zed.poly/web.html"), "z\n").unwrap();
+    let mut nested = cfg.clone();
+    nested["modules"] = json!(["*.poly", "features/*.poly"]);
+    nested["profiles"]["web"]["entries"] = json!(["*"]);
+    write(&nested);
+    let out = t.invoke(&["check"], true);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("web: 3 entries + 1 library"));
+}
