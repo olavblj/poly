@@ -1,4 +1,5 @@
 mod generate;
+mod kit;
 mod module;
 mod project;
 
@@ -11,7 +12,7 @@ use std::{
     process::{Command, ExitCode},
 };
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const USAGE: &str = "poly 0.1.0\n  poly check PROJECT/poly.json\n  poly eject PROJECT/poly.json NEW-DIR\n  poly build [PROJECT/poly.json] PROFILE OUT-DIR\n  poly check MODULE.poly\n  poly read MODULE.poly [MEMBER]\n  poly expand FILE.poly NEW-DIR.poly\n  poly collapse DIR.poly NEW-FILE.poly\n  poly eject MODULE.poly NEW-DIR\n  poly build MODULE.poly NEW-DIR";
+const USAGE: &str = "poly 0.1.0\n  poly check PROJECT/poly.json\n  poly eject PROJECT/poly.json NEW-DIR\n  poly build [PROJECT/poly.json] PROFILE OUT-DIR [--release]\n  poly kit [MODULE [MEMBER]]\n  poly check MODULE.poly\n  poly read MODULE.poly [MEMBER]\n  poly expand FILE.poly NEW-DIR.poly\n  poly collapse DIR.poly NEW-FILE.poly\n  poly eject MODULE.poly NEW-DIR\n  poly build MODULE.poly NEW-DIR";
 
 fn fresh_dir(path: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     fs::create_dir(path)
@@ -56,6 +57,35 @@ fn host_build(root: &Path) -> Result<()> {
 }
 
 fn run(args: &[String]) -> Result<()> {
+    if args.first().is_some_and(|c| c == "build") && args.iter().any(|a| a == "--release") {
+        let rest: Vec<_> = args.iter().filter(|a| *a != "--release").cloned().collect();
+        return build(&rest, project::Mode::Release);
+    }
+    if args.first().is_some_and(|c| c == "build") {
+        return build(args, project::Mode::Debug);
+    }
+    other(args)
+}
+
+/// `poly build`: a project profile (debug unless --release) or a standalone module.
+fn build(args: &[String], mode: project::Mode) -> Result<()> {
+    if args.len() == 3 && !args[1].ends_with(".poly") && !args[1].ends_with(".json") {
+        let plan = project::resolve(Path::new("poly.json"))?;
+        return project::build(&plan, &args[1], Path::new(&args[2]), mode);
+    }
+    if let [_, source, profile, dest] = args {
+        if Path::new(source)
+            .file_name()
+            .is_some_and(|n| n == "poly.json")
+        {
+            let plan = project::resolve(Path::new(source))?;
+            return project::build(&plan, profile, Path::new(dest), mode);
+        }
+    }
+    other(args)
+}
+
+fn other(args: &[String]) -> Result<()> {
     if args == ["check"] {
         return run(&["check".into(), "poly.json".into()]);
     }
@@ -67,14 +97,8 @@ fn run(args: &[String]) -> Result<()> {
         println!("poly {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    if args.len() == 3
-        && args[0] == "build"
-        && !args[1].ends_with(".poly")
-        && !args[1].ends_with(".json")
-    {
-        let mut with_manifest = vec![args[0].clone(), "poly.json".into()];
-        with_manifest.extend_from_slice(&args[1..]);
-        return run(&with_manifest);
+    if args.first().is_some_and(|c| c == "kit") {
+        return kit_command(&args[1..]);
     }
     let [command, source, rest @ ..] = args else {
         return Err(USAGE.into());
@@ -94,7 +118,6 @@ fn run(args: &[String]) -> Result<()> {
                 );
                 Ok(())
             }
-            ("build", [profile, dest]) => project::build(&plan, profile, Path::new(dest)),
             ("eject", [dest]) => fresh_dir(Path::new(dest), |root| project::write(&plan, root)),
             _ => Err("expected check, eject NEW-DIR or build PROFILE OUT-DIR".into()),
         };
@@ -153,6 +176,48 @@ fn run(args: &[String]) -> Result<()> {
         _ => return Err(USAGE.into()),
     }
     Ok(())
+}
+
+/// `poly kit`: the kit modules a project can `use`, their guides and sources.
+fn kit_command(args: &[String]) -> Result<()> {
+    let mut out = io::stdout().lock();
+    match args {
+        [] => {
+            for (name, summary) in kit::summaries() {
+                writeln!(out, "{name}\t{summary}")?;
+            }
+            writeln!(out, "\nUse one with \"uses\": [\"poly-keys\"] in a module.json; `poly kit NAME` prints its guide.")?;
+        }
+        [name] => {
+            let module = kit::module(name).ok_or_else(|| unknown_kit(name))?;
+            // The guide is the comment block that opens the source.
+            for line in module["apple.swift"].lines() {
+                let Some(text) = line.strip_prefix("//") else {
+                    break;
+                };
+                writeln!(out, "{}", text.strip_prefix(' ').unwrap_or(text))?;
+            }
+            writeln!(
+                out,
+                "\nmodule.json: {}members: {}",
+                module["module.json"],
+                module.keys().cloned().collect::<Vec<_>>().join(", ")
+            )?;
+        }
+        [name, member] => {
+            let module = kit::module(name).ok_or_else(|| unknown_kit(name))?;
+            out.write_all(module.get(member).ok_or("unknown member")?.as_bytes())?;
+        }
+        _ => return Err("usage: poly kit [MODULE [MEMBER]]".into()),
+    }
+    Ok(())
+}
+
+fn unknown_kit(name: &str) -> String {
+    format!(
+        "unknown kit module {name} (available: {})",
+        kit::names().join(", ")
+    )
 }
 
 fn main() -> ExitCode {

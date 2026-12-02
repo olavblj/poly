@@ -525,3 +525,182 @@ fn project_discovers_modules_and_expands_entry_and_support_patterns() {
     let out = t.invoke(&["check"], true);
     assert!(String::from_utf8_lossy(&out.stdout).contains("web: 3 entries + 1 library"));
 }
+
+/// One SwiftUI source for macOS and iOS, kit modules, and what a build command is told.
+#[test]
+fn apple_targets_share_swift_and_use_kit_modules() {
+    use serde_json::json;
+    let t = Temp::new();
+    fs::remove_dir_all(t.0.join("A.poly")).unwrap();
+    for (dir, json, files) in [
+        (
+            "App.poly",
+            r#"{"requires":[],"uses":["poly-navigation"]}"#,
+            vec![("apple.swift", "// app\n")],
+        ),
+        (
+            "Mac.poly",
+            r#"{"requires":[]}"#,
+            vec![("macos.swift", "// mac\n"), ("ios.swift", "// ios\n")],
+        ),
+    ] {
+        fs::create_dir(t.0.join(dir)).unwrap();
+        fs::write(t.0.join(dir).join("module.json"), json).unwrap();
+        for (name, body) in files {
+            fs::write(t.0.join(dir).join(name), body).unwrap();
+        }
+    }
+    let build = [
+        "sh",
+        "-c",
+        "echo $POLY_BUILD_MODE $POLY_PROFILE $POLY_TARGET > built.txt",
+    ];
+    let mut cfg = json!({
+        "version": 1,
+        "adapters": {},
+        "profiles": {
+            "mac": {"target": "macos", "host": "desktop", "entries": ["*"], "bindings": {}, "build": build},
+            "phone": {"target": "ios", "host": "mobile", "entries": ["*"], "bindings": {}, "build": build}
+        }
+    });
+    let write =
+        |cfg: &serde_json::Value| fs::write(t.0.join("poly.json"), cfg.to_string()).unwrap();
+    write(&cfg);
+    let out = t.invoke(&["check"], true).stdout;
+    assert!(
+        String::from_utf8_lossy(&out).contains("mac: 2 entries + 3 libraries"),
+        "{}",
+        String::from_utf8_lossy(&out)
+    );
+    t.invoke(&["eject", "poly.json", "src"], true);
+    let files: Vec<_> = tree(&t.0.join("src")).into_keys().collect();
+    for f in [
+        "mac/app.swift",
+        "mac/mac.swift",
+        "mac/poly-keys.swift",
+        "mac/poly-navigation.swift",
+        "mac/poly-verify.swift",
+        "mac/swift-output-file-map.json",
+        "phone/app.swift",
+        "phone/mac.swift",
+    ] {
+        assert!(files.contains(&PathBuf::from(f)), "{f} in {files:?}");
+    }
+    assert_eq!(
+        fs::read_to_string(t.0.join("src/phone/mac.swift")).unwrap(),
+        "// ios\n"
+    );
+    assert_eq!(
+        fs::read_to_string(t.0.join("src/phone/app.swift")).unwrap(),
+        "// app\n"
+    );
+    let map: serde_json::Value =
+        serde_json::from_slice(&fs::read(t.0.join("src/mac/swift-output-file-map.json")).unwrap())
+            .unwrap();
+    assert_eq!(map["poly-keys.swift"]["object"], ".build/poly-keys.o");
+    let kit =
+        String::from_utf8(t.invoke(&["kit", "poly-keys", "apple.swift"], true).stdout).unwrap();
+    assert_eq!(
+        fs::read_to_string(t.0.join("src/mac/poly-keys.swift")).unwrap(),
+        kit
+    );
+    // A build is told its mode, profile and target.
+    if cfg!(target_os = "macos") {
+        t.invoke(&["build", "phone", "out"], true);
+        assert_eq!(
+            fs::read_to_string(t.0.join("out/built.txt")).unwrap(),
+            "debug phone ios\n"
+        );
+        t.invoke(&["build", "mac", "out", "--release"], true);
+        assert_eq!(
+            fs::read_to_string(t.0.join("out/built.txt")).unwrap(),
+            "release mac macos\n"
+        );
+    }
+    let check_err = |cfg: &serde_json::Value, message: &str| {
+        write(cfg);
+        let err = t.invoke(&["check"], false).stderr;
+        let err = String::from_utf8_lossy(&err);
+        assert!(err.contains(message), "expected {message:?} in {err}");
+    };
+    fs::write(t.0.join("Mac.poly/apple.swift"), "// both\n").unwrap();
+    check_err(
+        &cfg,
+        "mac -> mac: both macos.swift and apple.swift are present",
+    );
+    fs::remove_file(t.0.join("Mac.poly/apple.swift")).unwrap();
+    fs::remove_file(t.0.join("Mac.poly/ios.swift")).unwrap();
+    check_err(&cfg, "phone -> mac: missing ios.swift (or apple.swift)");
+    fs::write(t.0.join("Mac.poly/ios.swift"), "// ios\n").unwrap();
+    cfg["profiles"]["phone"]["host"] = json!("desktop");
+    check_err(&cfg, "phone: incompatible target and host");
+    cfg["profiles"]["phone"]["host"] = json!("mobile");
+    fs::write(
+        t.0.join("App.poly/module.json"),
+        r#"{"requires":[],"uses":["poly-nope"]}"#,
+    )
+    .unwrap();
+    check_err(
+        &cfg,
+        "unknown kit module poly-nope (available: poly-verify, poly-keys, poly-navigation)",
+    );
+    fs::write(t.0.join("App.poly/module.json"), r#"{"requires":[]}"#).unwrap();
+    fs::create_dir(t.0.join("poly-mine.poly")).unwrap();
+    fs::write(t.0.join("poly-mine.poly/module.json"), r#"{"requires":[]}"#).unwrap();
+    check_err(&cfg, "ids starting with poly- are reserved");
+    let list = String::from_utf8(t.invoke(&["kit"], true).stdout).unwrap();
+    assert!(list.contains("poly-verify") && list.contains("poly-navigation"));
+}
+
+/// Compiles the kit modules with their logic tests and runs them (macOS with Xcode only).
+#[test]
+#[cfg(target_os = "macos")]
+fn kit_modules_compile_and_pass_their_tests() {
+    if Command::new("xcrun")
+        .args(["--find", "swiftc"])
+        .output()
+        .map_or(true, |o| !o.status.success())
+    {
+        eprintln!("skipped: no swiftc");
+        return;
+    }
+    let t = Temp::new();
+    let kit = Path::new(env!("CARGO_MANIFEST_DIR")).join("kit");
+    let src = t.0.join("kit");
+    fs::create_dir(&src).unwrap();
+    for name in ["Verify", "Keys", "Navigation"] {
+        fs::copy(
+            kit.join(format!("{name}.poly/apple.swift")),
+            src.join(format!("poly-{}.swift", name.to_lowercase())),
+        )
+        .unwrap();
+    }
+    fs::copy(kit.join("tests/main.swift"), src.join("main.swift")).unwrap();
+    let mut files: Vec<_> = fs::read_dir(&src)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    files.sort();
+    let bin = t.0.join("kit-tests");
+    let out = Command::new("xcrun")
+        .arg("swiftc")
+        .arg("-module-cache-path")
+        .arg(t.0.join("cache"))
+        .arg("-parse-as-library")
+        .args(&files)
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+}

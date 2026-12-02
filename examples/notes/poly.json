@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "adapters": {},
+  "profiles": {
+    "mac": {
+      "target": "macos",
+      "host": "desktop",
+      "entries": ["*"],
+      "bindings": {},
+      "build": ["make", "-C", "support", "mac"]
+    },
+    "ios": {
+      "target": "ios",
+      "host": "mobile",
+      "entries": ["*"],
+      "bindings": {},
+      "build": ["make", "-C", "support", "ios"]
+    }
+  },
+  "support": ["Makefile", "ios"]
+}

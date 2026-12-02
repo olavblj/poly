@@ -10,9 +10,11 @@ pub const PARTS: [&str; 7] = [
     "linux.rs",
     "tests.rs",
 ];
-pub const V2: [&str; 6] = [
+pub const V2: [&str; 8] = [
     "module.json",
     "macos.swift",
+    "ios.swift",
+    "apple.swift",
     "windows.cs",
     "linux.rs",
     "web.html",

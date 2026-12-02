@@ -1,4 +1,4 @@
-use crate::{module, Result};
+use crate::{kit, module, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -50,6 +50,7 @@ struct Adapter {
 #[serde(rename_all = "lowercase")]
 enum Host {
     Desktop,
+    Mobile,
     Server,
     Browser,
 }
@@ -58,6 +59,7 @@ enum Host {
 #[serde(rename_all = "lowercase")]
 enum Target {
     Macos,
+    Ios,
     Linux,
     Windows,
     Web,
@@ -68,11 +70,16 @@ impl Target {
     fn member(self) -> &'static str {
         match self {
             Self::Macos => "macos.swift",
+            Self::Ios => "ios.swift",
             Self::Linux => "linux.rs",
             Self::Windows => "windows.cs",
             Self::Web => "web.html",
             Self::Server => "server.rs",
         }
+    }
+    /// Source shared by several targets: SwiftUI code for macOS and iOS.
+    fn shared(self) -> Option<&'static str> {
+        matches!(self, Self::Macos | Self::Ios).then_some("apple.swift")
     }
     /// Extension of the emitted `PROFILE/MODULE.EXT` file.
     fn extension(self) -> &'static str {
@@ -444,6 +451,12 @@ pub fn resolve(path: &Path) -> Result<Plan> {
         if !id(&name) || !relative(&rel) {
             return Err(format!("invalid module {name}: {rel}").into());
         }
+        if name.starts_with("poly-") {
+            return Err(format!(
+                "module {name} ({rel}): ids starting with poly- are reserved for poly's kit"
+            )
+            .into());
+        }
         let src = root.join(&rel);
         let real = at(src.canonicalize(), format!("module {name} ({rel})"))?;
         if !real.starts_with(&root) {
@@ -457,6 +470,29 @@ pub fn resolve(path: &Path) -> Result<Plan> {
         let feature: Feature =
             serde_json::from_str(descriptor).map_err(|e| format!("{name}/module.json: {e}"))?;
         modules.insert(name, (data, feature));
+    }
+    // Kit modules (poly-keys, …) ship inside poly and join the project when something uses them.
+    loop {
+        let wanted: BTreeSet<String> = modules
+            .values()
+            .flat_map(|(_, f): &(module::Module, Feature)| f.uses.iter())
+            .filter(|u| u.starts_with("poly-") && !modules.contains_key(*u))
+            .cloned()
+            .collect();
+        if wanted.is_empty() {
+            break;
+        }
+        for name in wanted {
+            let Some(data) = kit::module(&name) else {
+                return Err(format!(
+                    "unknown kit module {name} (available: {})",
+                    kit::names().join(", ")
+                )
+                .into());
+            };
+            let feature: Feature = serde_json::from_str(&data["module.json"])?;
+            modules.insert(name, (data, feature));
+        }
     }
     for (name, (_, feature)) in &modules {
         if let Some(missing) = feature.uses.iter().find(|u| !modules.contains_key(*u)) {
@@ -478,6 +514,7 @@ pub fn resolve(path: &Path) -> Result<Plan> {
         let valid_host = match profile.target {
             Target::Web => matches!(profile.host, Host::Server | Host::Browser),
             Target::Server => profile.host == Host::Server,
+            Target::Ios => profile.host == Host::Mobile,
             _ => profile.host == Host::Desktop,
         };
         if !valid_host {
@@ -529,10 +566,25 @@ pub fn resolve(path: &Path) -> Result<Plan> {
         for module in &order {
             let (data, feature) = &modules[module];
             let chain = &via[module];
-            let source = data
-                .get(member)
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| format!("{chain}: missing {member}"))?;
+            let present = |m: &str| data.get(m).filter(|s| !s.trim().is_empty());
+            let source = match (present(member), profile.target.shared().and_then(present)) {
+                (Some(own), None) => own,
+                (None, Some(shared)) => shared,
+                (Some(_), Some(_)) => {
+                    return Err(format!(
+                        "{chain}: both {member} and {} are present; keep one",
+                        profile.target.shared().unwrap()
+                    )
+                    .into())
+                }
+                (None, None) => {
+                    return Err(match profile.target.shared() {
+                        Some(shared) => format!("{chain}: missing {member} (or {shared})"),
+                        None => format!("{chain}: missing {member}"),
+                    }
+                    .into())
+                }
+            };
             views.insert(module.clone(), source.clone());
             for port in &feature.requires {
                 let binding = profile
@@ -575,6 +627,7 @@ pub fn resolve(path: &Path) -> Result<Plan> {
     }
     let unused = modules
         .keys()
+        .filter(|m| !m.starts_with("poly-"))
         .filter(|m| {
             !profiles
                 .values()
@@ -641,8 +694,37 @@ fn render(plan: &Plan) -> Result<Map<File>> {
                 text(view.clone().into_bytes()),
             );
         }
+        if ext == "swift" {
+            files.insert(
+                format!("{name}/swift-output-file-map.json"),
+                text(swift_output_file_map(resolved.views.keys())?),
+            );
+        }
     }
     Ok(files)
+}
+
+/// The output file map an incremental `swiftc` needs (run from the profile folder): each module's
+/// object and dependency files under .build/, so a change recompiles only what it affects.
+fn swift_output_file_map<'a>(modules: impl Iterator<Item = &'a String>) -> Result<Vec<u8>> {
+    let mut map = BTreeMap::new();
+    map.insert(
+        String::new(),
+        BTreeMap::from([("swift-dependencies", ".build/module.swiftdeps".to_owned())]),
+    );
+    for module in modules {
+        map.insert(
+            format!("{module}.swift"),
+            BTreeMap::from([
+                ("object", format!(".build/{module}.o")),
+                ("swift-dependencies", format!(".build/{module}.swiftdeps")),
+                ("dependencies", format!(".build/{module}.d")),
+            ]),
+        );
+    }
+    let mut out = serde_json::to_vec_pretty(&map)?;
+    out.push(b'\n');
+    Ok(out)
 }
 
 fn outside_sources(plan: &Plan, root: &Path) -> Result<()> {
@@ -840,7 +922,14 @@ pub fn sync(root: &Path, files: &Map<File>) -> Result<Sync> {
     Ok(result)
 }
 
-pub fn build(plan: &Plan, name: &str, dest: &Path) -> Result<()> {
+/// How `poly build` asks the build command to compile: POLY_BUILD_MODE.
+#[derive(Clone, Copy)]
+pub enum Mode {
+    Debug,
+    Release,
+}
+
+pub fn build(plan: &Plan, name: &str, dest: &Path, mode: Mode) -> Result<()> {
     let profile = &plan
         .profiles
         .get(name)
@@ -855,7 +944,7 @@ pub fn build(plan: &Plan, name: &str, dest: &Path) -> Result<()> {
         return Err(format!("no build command configured for {name}").into());
     };
     let host = match profile.target {
-        Target::Macos => "macos",
+        Target::Macos | Target::Ios => "macos",
         Target::Windows => "windows",
         Target::Linux => "linux",
         _ => std::env::consts::OS,
@@ -884,9 +973,19 @@ pub fn build(plan: &Plan, name: &str, dest: &Path) -> Result<()> {
         sync.unchanged,
         profile.build.join(" ")
     );
+    let target = serde_json::to_value(profile.target)?;
     let status = std::process::Command::new(tool)
         .args(args)
         .current_dir(dest)
+        .env(
+            "POLY_BUILD_MODE",
+            match mode {
+                Mode::Debug => "debug",
+                Mode::Release => "release",
+            },
+        )
+        .env("POLY_PROFILE", name)
+        .env("POLY_TARGET", target.as_str().unwrap_or_default())
         .status()
         .map_err(|e| format!("cannot start {tool}: {e}"))?;
     if !status.success() {

@@ -26,7 +26,8 @@ Feature IDs and profile names start with a lowercase ASCII letter, followed by l
 
 | Target | Required member in each entry | Allowed host |
 | --- | --- | --- |
-| `macos` | `macos.swift` | `desktop` |
+| `macos` | `macos.swift`, or `apple.swift` | `desktop` |
+| `ios` | `ios.swift`, or `apple.swift` | `mobile` |
 | `windows` | `windows.cs` | `desktop` |
 | `linux` | `linux.rs` | `desktop` |
 | `web` | `web.html` | `browser` or `server` |
@@ -43,9 +44,13 @@ A v2 directory contains `module.json` and the target members it supplies. The de
 | `requires` | Required array of service names, for example `["bookmarks","catalog"]`. |
 | `uses` | Optional array of other module IDs this module's code depends on, for example `["ledger","theme"]`. |
 
+`apple.swift` is SwiftUI source shared by the `macos` and `ios` targets; use `#if os(macOS)` for the parts that differ. A module supplies either the platform member or `apple.swift` for a target, not both.
+
+`uses` may also name a *kit module*: `poly-verify`, `poly-keys` or `poly-navigation`. They ship inside poly (`poly kit` lists them, `poly kit NAME` prints a guide) and give every app headless verification, one keyboard router and one navigation model instead of each app writing its own. See [Kit modules](kit.md). Project modules cannot take IDs starting with `poly-`.
+
 A module reached through `uses` is a *library*: it is compiled into every profile that reaches it, without being an entry of that profile. Libraries are ordinary modules, so they must supply the profile's target member and their own `requires` need bindings. Use them for code that all features of one target share, such as a SwiftUI app's models, client and design system. A dependency cycle is allowed; each module is emitted once. Keep code that is not per-target view code (a Rust host, build scripts, assets) outside modules and cover it with `support`. The module directory is flat and accepts recognized UTF-8 members.
 
-The compact form starts with `poly 2` and LF. Members appear in this order: `module.json`, `macos.swift`, `windows.cs`, `linux.rs`, `web.html`, `server.rs`. Omit optional members that the module does not supply. Each header is `@` followed by the member name and LF. Double the first `@` of any content line beginning with that character. Append one separator LF after the content, even when the content already ends in LF. Conversion preserves member bytes, including CRLF and missing final newlines. Use the CLI to handle framing when editing in a native-language editor.
+The compact form starts with `poly 2` and LF. Members appear in this order: `module.json`, `macos.swift`, `ios.swift`, `apple.swift`, `windows.cs`, `linux.rs`, `web.html`, `server.rs`. Omit optional members that the module does not supply. Each header is `@` followed by the member name and LF. Double the first `@` of any content line beginning with that character. Append one separator LF after the content, even when the content already ends in LF. Conversion preserves member bytes, including CRLF and missing final newlines. Use the CLI to handle framing when editing in a native-language editor.
 
 The project schema version, compact format version, and CLI release number are independent. A configured project currently uses manifest version 1 and v2 modules. A standalone v1 module uses its own fixed file set and generator. [Standalone format and ABI](counter.md).
 
@@ -60,11 +65,21 @@ The project schema version, compact format version, and CLI release number are i
 | `poly expand FILE.poly NEW.poly` | Write an expanded module directory. |
 | `poly eject PATH/poly.json NEW-DIR` | Write all profiles, their entries and libraries, and the support files into a new directory. |
 | `poly build [PATH/poly.json] PROFILE OUT-DIR` | Validate, write all profiles into OUT-DIR, then run the selected profile's build command there. The manifest defaults to `poly.json` in the current directory. OUT-DIR may be new, empty, or an earlier output of `poly build`, which is updated in place. Native desktop targets require the matching OS. |
+| `poly kit [NAME [MEMBER]]` | List the kit modules, print one's guide, or print one member's source. |
 | `poly check MODULE.poly` | Validate a standalone v1 core contract and its seven members. Check a v2 feature through its project manifest. |
 | `poly eject MODULE.poly NEW-DIR` / `poly build MODULE.poly NEW-DIR` | Generate the standalone v1 native projects. Build also compiles the current host frontend. |
 | `poly --help` / `poly --version` | Print the usage summary or installed version. |
 
 Conversion and eject destinations must be new, with an existing parent directory: an ejected tree is an independent project and Poly never writes into it again.
+
+`poly build` runs the profile's build command with three environment variables: `POLY_BUILD_MODE` (`debug`, or `release` with `--release`), `POLY_PROFILE` and `POLY_TARGET`. Debug is the default because agents rebuild constantly; ship with `--release`. For Swift targets poly also writes `PROFILE/swift-output-file-map.json`, which maps each `MODULE.swift` to an object and dependency files under `PROFILE/.build/`. With it, a debug build compiles incrementally from inside the profile folder:
+
+```make
+cd ../mac && xcrun swiftc -parse-as-library -module-name App -Onone -incremental -enable-batch-mode -j 8 \
+	-output-file-map swift-output-file-map.json -emit-dependencies $(notdir $(wildcard ../mac/*.swift)) -o App
+```
+
+Measured on a 25,000-line, 27-module SwiftUI app (blume-poly): a whole-module `-O` build takes 78 s whatever changed; this debug build takes 18 s from cold and 3–8 s after an edit to one module. Leave out `-g` there: swift-driver's incremental mode fails a no-change rebuild with `cannotResolveTempPath` when debug info is on. [examples/notes/Makefile](../examples/notes/Makefile) is a complete Makefile with both modes and a stamp that rebuilds when the mode changes.
 
 `poly build` keeps a list of the files it wrote, with their hashes, in `OUT-DIR/.poly-output`. Building again into the same directory rewrites only files whose content changed, deletes files it wrote before that are no longer produced, and leaves everything else alone: unchanged sources keep their timestamps, and build products such as `support/host/target/`, object files or an app bundle survive. A build tool that tracks timestamps (Make, Cargo) then rebuilds only what changed. Poly refuses to update a directory it did not create (unless it is empty) and refuses to overwrite a file it did not write or that was edited after it wrote it; the error lists those files. After a compiler failure the output stays in place: fix the authoritative source and run the same `poly build` again.
 

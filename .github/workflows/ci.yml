@@ -28,6 +28,12 @@ jobs:
       - name: Compile the SwiftUI catalog workspace
         if: runner.os == 'macOS'
         run: cargo run --locked -- build examples/catalog/poly.json mac catalog-build
+      - name: Build the Notes example for macOS and the iOS simulator, run its checks
+        if: runner.os == 'macOS'
+        run: |
+          cargo run --locked -- build examples/notes/poly.json mac notes-build
+          cargo run --locked -- build examples/notes/poly.json ios notes-build
+          notes-build/mac/Notes --check
   adapters:
     runs-on: ubuntu-24.04
     services:
