@@ -50,6 +50,7 @@ jobs:
           POLY_KEYS="down ?" xvfb-run -a ./notes --snapshot ../../snapshots/linux-shortcuts-dark.png --size 1000x620 --appearance dark
       - name: Notes on Windows (WinUI build, checks, snapshots)
         if: runner.os == 'Windows'
+        timeout-minutes: 20
         shell: pwsh
         run: |
           cargo run --locked -- build examples/notes/poly.json windows notes-build

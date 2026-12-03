@@ -6,7 +6,8 @@
 //
 // App.exe --snapshot OUT.png [--size 1440x900] [--wait 10] [--appearance light|dark] draws the
 // root in a window of that client size, waits until ready, plays POLY_KEYS, captures with
-// RenderTargetBitmap, exits 0 (3 if never ready, 1 if no image). The window is shown while it
+// RenderTargetBitmap, exits 0 (3 if never ready, 1 if no image or a fault, 4 if still running
+// --wait + 120 s later; --check gives up after 5 minutes). The window is shown while it
 // renders (WinUI draws nothing for a hidden window); CI runners have a desktop for it.
 // App.exe --check [NAME|list] runs checks: "ok NAME: …" / "FAIL NAME: …", exit 1 on a failure.
 // Output goes to the console the app was started from (or to redirected stdout), so run it as
@@ -112,17 +113,49 @@ public static class PolyVerify
     [DllImport("kernel32.dll")] static extern bool AttachConsole(int processId);
     static bool consoleReady;
 
+    /// Writes a line to stdout as UTF-8. Never throws: a headless run that cannot log must still
+    /// reach its exit code.
     public static void Log(string line)
     {
-        if (!consoleReady)
+        try
         {
-            consoleReady = true;
-            // A WinUI app has no console of its own: write to the one it was started from.
-            if (!Console.IsOutputRedirected) { AttachConsole(-1); }
-            Console.OutputEncoding = System.Text.Encoding.UTF8;
+            if (!consoleReady)
+            {
+                consoleReady = true;
+                var utf8 = new System.Text.UTF8Encoding(false);
+                if (Console.IsOutputRedirected)
+                {
+                    // Redirected to a file or pipe: there is no console whose code page could be
+                    // set (Console.OutputEncoding would throw), so write UTF-8 to the handle.
+                    Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
+                }
+                else
+                {
+                    // A WinUI app has no console of its own: write to the one it was started from.
+                    AttachConsole(-1);
+                    try { Console.OutputEncoding = utf8; } catch (IOException) { }
+                }
+            }
+            Console.Out.WriteLine(line);
+            Console.Out.Flush();
         }
-        Console.Out.WriteLine(line);
-        Console.Out.Flush();
+        catch (Exception) { }
+    }
+
+    /// Runs a headless task to its end: a fault is logged and exits 1, and a run that is still
+    /// going after `limit` exits 4, so CI never waits on a window-less process.
+    static void Guard(Func<Task> work, TimeSpan limit)
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(limit);
+            Log($"poly-verify: still running after {limit.TotalSeconds:0}s; giving up");
+            Environment.Exit(4);
+        });
+        _ = work().ContinueWith(t =>
+        {
+            if (t.Exception is { } e) { Log($"poly-verify: {e.InnerException ?? e}"); Environment.Exit(1); }
+        }, TaskScheduler.Default);
     }
 
     /// Handles --check and --snapshot runs (true: the app must not open its own window).
@@ -137,7 +170,7 @@ public static class PolyVerify
                 Environment.Exit(1);
             };
         }
-        if (PolyHeadless.Arguments.Contains("--check")) { _ = RunChecks(checks.ToList(), PolyHeadless.ValueAfter("--check")); return true; }
+        if (PolyHeadless.Arguments.Contains("--check")) { var list = checks.ToList(); Guard(() => RunChecks(list, PolyHeadless.ValueAfter("--check")), TimeSpan.FromMinutes(5)); return true; }
         if (!PolyHeadless.Arguments.Contains("--snapshot")) { return false; }
         var output = PolyHeadless.ValueAfter("--snapshot");
         if (output == null) { Log("usage: --snapshot OUT.png [--size WxH] [--wait SECONDS] [--appearance light|dark]"); Environment.Exit(2); }
@@ -153,7 +186,7 @@ public static class PolyVerify
         var window = new Window { Title = "poly snapshot", Content = host };
         window.AppWindow.ResizeClient(new Windows.Graphics.SizeInt32(w, h));
         window.Activate();
-        _ = Snapshot(window, output!, wait, ready);
+        Guard(() => Snapshot(window, output!, wait, ready), TimeSpan.FromSeconds(wait + 120));
         return true;
     }
 
