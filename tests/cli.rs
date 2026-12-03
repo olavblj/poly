@@ -642,7 +642,7 @@ fn apple_targets_share_swift_and_use_kit_modules() {
     .unwrap();
     check_err(
         &cfg,
-        "unknown kit module poly-nope (available: poly-verify, poly-keys, poly-navigation)",
+        "unknown kit module poly-nope (available: poly-verify, poly-keys, poly-navigation, poly-platform)",
     );
     fs::write(t.0.join("App.poly/module.json"), r#"{"requires":[]}"#).unwrap();
     fs::create_dir(t.0.join("poly-mine.poly")).unwrap();
@@ -668,7 +668,7 @@ fn kit_modules_compile_and_pass_their_tests() {
     let kit = Path::new(env!("CARGO_MANIFEST_DIR")).join("kit");
     let src = t.0.join("kit");
     fs::create_dir(&src).unwrap();
-    for name in ["Verify", "Keys", "Navigation"] {
+    for name in ["Verify", "Keys", "Navigation", "Platform"] {
         fs::copy(
             kit.join(format!("{name}.poly/apple.swift")),
             src.join(format!("poly-{}.swift", name.to_lowercase())),
@@ -703,4 +703,78 @@ fn kit_modules_compile_and_pass_their_tests() {
         "{}",
         String::from_utf8_lossy(&run.stdout)
     );
+}
+
+/// Tokens become code per target; a Linux profile gets a crate root; kits ship every platform.
+#[test]
+fn tokens_kits_and_rust_crate_roots_for_every_desktop() {
+    use serde_json::json;
+    let t = Temp::new();
+    fs::remove_dir_all(t.0.join("A.poly")).unwrap();
+    fs::create_dir(t.0.join("Home.poly")).unwrap();
+    fs::write(
+        t.0.join("Home.poly/module.json"),
+        r#"{"requires":[],"uses":["poly-platform"]}"#,
+    )
+    .unwrap();
+    for (member, body) in [
+        ("apple.swift", "// a\n"),
+        ("windows.cs", "// w\n"),
+        ("linux.rs", "// l\n"),
+    ] {
+        fs::write(t.0.join("Home.poly").join(member), body).unwrap();
+    }
+    // Kits have no web member: the web profile shows its own page.
+    fs::create_dir(t.0.join("Page.poly")).unwrap();
+    fs::write(t.0.join("Page.poly/module.json"), r#"{"requires":[]}"#).unwrap();
+    fs::write(t.0.join("Page.poly/web.html"), "<p>w</p>\n").unwrap();
+    fs::write(
+        t.0.join("tokens.json"),
+        r##"{"colors":{"ink":{"light":"#111111","dark":"#EEEEEE"}},"type":{"title":{"size":20,"weight":"bold"}},"radius":{"card":8},"space":{"m":8}}"##,
+    )
+    .unwrap();
+    let profile = |target: &str, host: &str| {
+        let entry = if target == "web" { "page" } else { "home" };
+        json!({"target": target, "host": host, "entries": [entry], "bindings": {}})
+    };
+    let mut cfg = json!({
+        "version": 1,
+        "tokens": "tokens.json",
+        "adapters": {},
+        "profiles": {
+            "mac": profile("macos", "desktop"),
+            "win": profile("windows", "desktop"),
+            "gtk": profile("linux", "desktop"),
+            "site": profile("web", "browser")
+        }
+    });
+    fs::write(t.0.join("poly.json"), cfg.to_string()).unwrap();
+    t.invoke(&["eject", "poly.json", "out"], true);
+    let read = |p: &str| fs::read_to_string(t.0.join("out").join(p)).unwrap();
+    assert!(read("mac/poly-tokens.swift")
+        .contains("static let ink = Color(tokenLight: 0x111111FF, dark: 0xEEEEEEFF)"));
+    assert!(read("win/poly-tokens.cs").contains("light[\"TokenInk\"]"));
+    assert!(read("gtk/poly-tokens.rs").contains("pub const RADIUS_CARD: i32 = 8;"));
+    assert!(read("site/poly-tokens.css").contains("--ink: #111111;"));
+    assert!(read("mac/swift-output-file-map.json").contains("poly-tokens.swift"));
+    let modules = read("gtk/poly_modules.rs");
+    for m in ["home", "poly_platform", "poly_verify", "poly_tokens"] {
+        assert!(
+            modules.contains(&format!("pub mod {m};")),
+            "{m} in {modules}"
+        );
+    }
+    assert!(read("win/poly-platform.cs").contains("public static class PolyCredentials"));
+    assert!(read("gtk/poly-platform.rs").contains("pub mod credentials"));
+    assert!(read("mac/poly-platform.swift").contains("public enum PolyCredentials"));
+    assert!(!t.0.join("out/site/poly-platform.html").exists());
+    cfg["tokens"] = json!("missing.json");
+    fs::write(t.0.join("poly.json"), cfg.to_string()).unwrap();
+    let err = t.invoke(&["check"], false).stderr;
+    assert!(String::from_utf8_lossy(&err).contains("tokens missing.json"));
+    fs::write(t.0.join("bad.json"), r#"{"colors":{"ink":"blue"}}"#).unwrap();
+    cfg["tokens"] = json!("bad.json");
+    fs::write(t.0.join("poly.json"), cfg.to_string()).unwrap();
+    let err = t.invoke(&["check"], false).stderr;
+    assert!(String::from_utf8_lossy(&err).contains("bad.json: colors.ink"));
 }

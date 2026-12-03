@@ -1,21 +1,70 @@
 {
   "version": 1,
+  "tokens": "tokens.json",
   "adapters": {},
   "profiles": {
     "mac": {
       "target": "macos",
       "host": "desktop",
-      "entries": ["*"],
+      "entries": [
+        "*"
+      ],
       "bindings": {},
-      "build": ["make", "-C", "support", "mac"]
+      "build": [
+        "make",
+        "-C",
+        "support",
+        "mac"
+      ]
     },
     "ios": {
       "target": "ios",
       "host": "mobile",
-      "entries": ["*"],
+      "entries": [
+        "*"
+      ],
       "bindings": {},
-      "build": ["make", "-C", "support", "ios"]
+      "build": [
+        "make",
+        "-C",
+        "support",
+        "ios"
+      ]
+    },
+    "linux": {
+      "target": "linux",
+      "host": "desktop",
+      "entries": [
+        "*"
+      ],
+      "bindings": {},
+      "build": [
+        "sh",
+        "support/linux/build.sh"
+      ]
+    },
+    "windows": {
+      "target": "windows",
+      "host": "desktop",
+      "entries": [
+        "*"
+      ],
+      "bindings": {},
+      "build": [
+        "powershell",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "support/windows/build.ps1"
+      ]
     }
   },
-  "support": ["Makefile", "ios"]
+  "support": [
+    "Makefile",
+    "ios",
+    "host",
+    "linux",
+    "windows"
+  ]
 }

@@ -28,12 +28,50 @@ jobs:
       - name: Compile the SwiftUI catalog workspace
         if: runner.os == 'macOS'
         run: cargo run --locked -- build examples/catalog/poly.json mac catalog-build
-      - name: Build the Notes example for macOS and the iOS simulator, run its checks
+      - name: Notes on macOS and the iOS simulator (build, checks, snapshot)
         if: runner.os == 'macOS'
         run: |
           cargo run --locked -- build examples/notes/poly.json mac notes-build
           cargo run --locked -- build examples/notes/poly.json ios notes-build
           notes-build/mac/Notes --check
+          mkdir -p snapshots
+          POLY_OPEN="note:2 history" POLY_KEYS="esc s" notes-build/mac/Notes --snapshot snapshots/macos-keys.png --size 1000x620
+      - name: Notes on Linux (GTK build, kit tests, checks, snapshots under Xvfb)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y xvfb
+          cargo run --locked -- build examples/notes/poly.json linux notes-build
+          cargo test --manifest-path notes-build/support/linux/Cargo.toml --lib
+          mkdir -p snapshots
+          cd notes-build/linux
+          xvfb-run -a ./notes --check
+          xvfb-run -a ./notes --snapshot ../../snapshots/linux.png --size 1000x620
+          POLY_OPEN="note:2 history" POLY_KEYS="esc s" xvfb-run -a ./notes --snapshot ../../snapshots/linux-keys.png --size 1000x620
+          POLY_KEYS="down ?" xvfb-run -a ./notes --snapshot ../../snapshots/linux-shortcuts-dark.png --size 1000x620 --appearance dark
+      - name: Notes on Windows (WinUI build, checks, snapshots)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo run --locked -- build examples/notes/poly.json windows notes-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force snapshots | Out-Null
+          $exe = Resolve-Path notes-build/windows/app/Notes.exe
+          function Run-Notes([string[]] $arguments, [string] $log) {
+            $p = Start-Process -FilePath $exe -ArgumentList $arguments -Wait -NoNewWindow -PassThru -RedirectStandardOutput $log
+            Get-Content $log
+            if ($p.ExitCode -ne 0) { throw "Notes.exe $arguments exited $($p.ExitCode)" }
+          }
+          Run-Notes @('--check') snapshots/windows-check.txt
+          Run-Notes @('--snapshot', (Join-Path $PWD 'snapshots/windows.png'), '--size', '1000x620') snapshots/windows-snapshot.txt
+          $env:POLY_OPEN = 'note:2 history'; $env:POLY_KEYS = 'esc s'
+          Run-Notes @('--snapshot', (Join-Path $PWD 'snapshots/windows-keys.png'), '--size', '1000x620') snapshots/windows-keys.txt
+      - name: Upload snapshots for agents to read
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshots-${{ runner.os }}
+          path: snapshots/
+          if-no-files-found: ignore
   adapters:
     runs-on: ubuntu-24.04
     services:

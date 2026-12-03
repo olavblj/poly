@@ -20,7 +20,11 @@ endif
 %/.build/mode: FORCE
 	@mkdir -p $(@D); echo $(MODE) | cmp -s - $@ || echo $(MODE) > $@
 
-mac: ../mac/Notes
+mac: ../mac/Notes ../mac/notes-host
+# The shared Rust host (also used by the Windows and Linux builds); cargo is incremental.
+../mac/notes-host: FORCE
+	cargo build --release --manifest-path host/Cargo.toml
+	cmp -s host/target/release/notes-host $@ || cp host/target/release/notes-host $@
 ../mac/Notes: $(wildcard ../mac/*.swift) ../mac/.build/mode
 	cd ../mac && xcrun swiftc -module-cache-path $(abspath ../mac)/.module-cache -parse-as-library \
 		-module-name Notes $(FLAGS) $(notdir $(wildcard ../mac/*.swift)) -o Notes

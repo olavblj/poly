@@ -28,7 +28,8 @@ The check prints `OK examples/catalog/poly.json (2 profiles; mac: 1 entry, web: 
 | Decide what runs in a view, a local process, or a backend | [Designing hosts and adapters](docs/adapters.md) |
 | Run the two database-backed applications and exercise their behavior | [Catalog workspaces](examples/catalog/README.md) |
 | Check an app headlessly, route keys, keep one navigation history | [Kit modules](docs/kit.md) |
-| Build one SwiftUI app for macOS and the iOS simulator | [Notes example](examples/notes/README.md) |
+| Build one app for macOS, iOS, Windows and Linux with a shared Rust host | [Notes example](examples/notes/README.md) |
+| Port a feature from SwiftUI to WinUI or GTK | [Porting guide](docs/porting.md) |
 | Build a native desktop Counter with generated Swift, C# and Rust bindings | [Standalone desktop modules](docs/counter.md) |
 | Change Poly itself | [Contributor instructions](AGENTS.md) |
 

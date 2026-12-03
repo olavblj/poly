@@ -24,6 +24,20 @@ import SwiftUI
                         ? .pass("\(store.notes.count) notes, \(pinned) pinned first")
                         : .fail("\(store.notes.count) notes; pinned not first")
                 },
+                PolyCheck("platform", "settings, credentials and the browser loopback answer") {
+                    let settings = PolySettings("poly-notes")
+                    settings.set("check", "kept")
+                    guard PolySettings("poly-notes").get("check") == "kept" else { return .fail("settings did not keep a value") }
+                    try PolyCredentials.save(service: "poly-notes", account: "agent", secret: "s3cret")
+                    guard try PolyCredentials.load(service: "poly-notes", account: "agent") == "s3cret" else { return .fail("no secret back") }
+                    try PolyCredentials.delete(service: "poly-notes", account: "agent")
+                    let loopback = try PolyLoopback(path: "/callback")
+                    PolyBrowser.open(URL(string: loopback.redirectURI + "?code=42")!)
+                    let port = loopback.port
+                    Task.detached { _ = try? await URLSession(configuration: .ephemeral).data(from: URL(string: "http://127.0.0.1:\(port)/callback?code=42")!) }
+                    let query = try await Task.detached { try loopback.wait(timeout: 5) }.value
+                    return query["code"] == "42" ? .pass("settings kept, secret stored and removed, loopback got code=42") : .fail("loopback got \(query)")
+                },
                 PolyCheck("cards", "a note's cards close when another note opens") {
                     let store = NotesStore.shared
                     await store.load()

@@ -10,6 +10,7 @@ A configured project has a file named `poly.json`. Paths in that manifest are re
 | `modules` | Optional. Either an object mapping feature IDs to v2 `.poly` files or directories inside the project, or an array of glob patterns that discover them, such as `["*.poly", "features/*.poly"]`. Omitted means `["*.poly"]`: every module next to `poly.json`. A discovered module's ID comes from its file name: `DeliveryPage.poly` is `delivery-page`, `HTTPCache.poly` is `http-cache`. Two files with the same ID are an error. Every module, declared or discovered, must load and contain a valid descriptor. |
 | `adapters` | Object mapping adapter names to declarations. Each declaration has a `provides` service name and a `hosts` array. Use `{}` for an app with no adapters. |
 | `profiles` | Nonempty object mapping profile names to target configurations. Poly validates every profile, including when building just one. |
+| `tokens` | Optional path to a design-token file, generated per profile as `poly-tokens.EXT`. See [Design tokens](#design-tokens). |
 | `support` | Optional array of project-relative files, directories or glob patterns (`assets/fonts/*.ttf`, `host/src/**/*.rs`; a pattern matching nothing is an error): build scripts, shared host code, manifests, lockfiles, assets. Poly copies them under `support/` in the output, keeping the executable bit. A directory is copied recursively, skipping hidden entries (`.git`, `.DS_Store`), cache directories marked with a `CACHEDIR.TAG` (such as Cargo's `target/`) and earlier `poly build` outputs. Listing `host` instead of each `host/src/*.rs` means a new source file cannot be forgotten. A file reached twice is an error. |
 
 Feature IDs and profile names start with a lowercase ASCII letter, followed by lowercase letters, digits, or hyphens. Avoid Windows device names such as `con`, `nul`, `com1`, and `lpt1`. The profile name `support` is reserved. Use forward slashes for portable paths. Unknown manifest fields are errors.
@@ -105,6 +106,36 @@ SWIFT := $(wildcard ../mac/*.swift)
 ```
 
 `-wmo -num-threads` keeps whole-module optimisation but spreads code generation over cores; for an eleven-feature app it halves the time of a plain `-O` build. Give every `swiftc` call in one build the same absolute `-module-cache-path`: one cache reached through two spellings of its path can crash the compiler.
+
+### Windows and Linux profiles
+
+A `windows` profile writes `PROFILE/MODULE.cs`; a project file in support compiles them all with
+`<Compile Include="..\..\windows\*.cs" />` (see [examples/notes/windows](../examples/notes/windows)).
+A `linux` profile writes `PROFILE/MODULE.rs` and `PROFILE/poly_modules.rs`, one `pub mod` per
+module (`poly-keys.rs` is `crate::poly_keys`); point a Cargo `[lib] path` at it and keep `main` in
+a small binary ([examples/notes/linux](../examples/notes/linux)). Both rebuild incrementally through
+`poly build`'s in-place output: MSBuild keeps `obj/`, Cargo keeps `target/`, and unchanged module
+files keep their timestamps. A host shared by all platforms is an ordinary support crate the build
+scripts compile and place beside the app.
+
+### Design tokens
+
+```json
+{
+  "colors": {"ink": {"light": "#1D1B16", "dark": "#F3EFE6"}, "accent": "#C2562F"},
+  "type": {"title": {"size": 26, "weight": "semibold"}, "body": {"size": 15}},
+  "radius": {"card": 12},
+  "space": {"s": 4, "m": 8, "l": 16}
+}
+```
+
+Names are lowercase with hyphens. Colours are `#RRGGBB` or `#RRGGBBAA`, one value or a light/dark
+pair. Weights: light, regular, medium, semibold, bold, heavy. Sizes are points (Apple), effective
+pixels (WinUI) and CSS pixels (GTK, web). Each profile gets `poly-tokens.swift` (`Tokens.Colors`,
+`Tokens.Fonts`, `Tokens.Radius`, `Tokens.Space`), `poly-tokens.cs` (`Tokens.Install(app)` adds
+theme brushes `TokenInk`…, plus `Tokens.Fonts.TitleSize`, `Tokens.Space.M`), `poly-tokens.rs`
+(`install()`, `@ink` colours and `.token-title` classes in CSS, `SPACE_M` constants) or
+`poly-tokens.css` (custom properties with a dark-scheme block). Compile it like a module.
 
 ### Common diagnostics
 

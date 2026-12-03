@@ -2,6 +2,7 @@ mod generate;
 mod kit;
 mod module;
 mod project;
+mod tokens;
 
 use std::{
     env,
