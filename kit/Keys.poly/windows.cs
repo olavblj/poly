@@ -37,6 +37,16 @@ public static class PolyResources
 {
     public static T? Get<T>(string key) where T : class =>
         Application.Current?.Resources is { } r && r.TryGetValue(key, out var v) ? v as T : null;
+
+    /// A Border whose brushes are XAML ThemeResources, so it follows the light/dark theme of the
+    /// window it is in (brushes fetched in code keep the app's theme).
+    public static Border Surface() => (Border)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+        "<Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' CornerRadius='12' BorderThickness='1' " +
+        "Background='{ThemeResource SolidBackgroundFillColorBaseBrush}' BorderBrush='{ThemeResource CardStrokeColorDefaultBrush}'/>");
+
+    /// A Grid with the page background as a ThemeResource: a root that is never transparent.
+    public static Grid Page() => (Grid)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+        "<Grid xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Background='{ThemeResource ApplicationPageBackgroundThemeBrush}'/>");
 }
 
 /// One key press, from any source, in platform-neutral form.
@@ -162,7 +172,8 @@ public static class PolyKeyRouter
 
     static bool Visible(FrameworkElement e)
     {
-        if (!e.IsLoaded) { return false; }
+        // In a window's tree (XamlRoot is set) and not collapsed anywhere up the tree.
+        if (e.XamlRoot == null) { return false; }
         DependencyObject? d = e;
         while (d != null)
         {
@@ -330,14 +341,9 @@ public static class PolyKeyRouter
                 panel.Children.Add(row);
             }
         }
-        return new Border
-        {
-            Child = panel,
-            CornerRadius = new CornerRadius(12),
-            BorderThickness = new Thickness(1),
-            Background = PolyResources.Get<Brush>("SolidBackgroundFillColorBaseBrush"),
-            BorderBrush = PolyResources.Get<Brush>("CardStrokeColorDefaultBrush"),
-        };
+        var surface = PolyResources.Surface();
+        surface.Child = panel;
+        return surface;
     }
 }
 
@@ -379,6 +385,10 @@ public static class PolyKeyFeed
     {
         if (token == "wait") { return; }
         if (PolyKeyPress.FromToken(token) is not { } press) { PolyKeyRouter.Log($"{token}: not a key"); return; }
-        if (!PolyKeyRouter.Route(press, null, default)) { PolyKeyRouter.Log($"{token} → nothing took it"); }
+        if (!PolyKeyRouter.Route(press, null, default))
+        {
+            var live = PolyKeyRouter.Live(null).Select(e => $"{e.Command.Keys}={e.Command.Id}");
+            PolyKeyRouter.Log($"{token} → nothing took it (live: {string.Join(" ", live)})");
+        }
     }
 }

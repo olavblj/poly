@@ -191,14 +191,9 @@ public static class PolyCards
             var inner = card(top);
             Grid.SetRow((FrameworkElement)inner, 1);
             body.Children.Add(inner);
-            holder.Children.Add(new Border
-            {
-                Child = body,
-                CornerRadius = new CornerRadius(12),
-                BorderThickness = new Thickness(1),
-                Background = PolyResources.Get<Brush>("SolidBackgroundFillColorBaseBrush"),
-                BorderBrush = PolyResources.Get<Brush>("CardStrokeColorDefaultBrush"),
-            });
+            var surface = PolyResources.Surface();
+            surface.Child = body;
+            holder.Children.Add(surface);
         }
         stack.Changed += Render;
         Render();
@@ -233,7 +228,7 @@ public static class PolyEscape
         steps.RemoveAll(s => !s.Element.TryGetTarget(out _));
         foreach (var s in steps.OrderByDescending(s => s.Order))
         {
-            if (!s.Element.TryGetTarget(out var e) || !e.IsLoaded || (root != null && e.XamlRoot != root)) { continue; }
+            if (!s.Element.TryGetTarget(out var e) || e.XamlRoot == null || (root != null && e.XamlRoot != root)) { continue; }
             if (s.Step()) { PolyKeyRouter.Log("Esc → escape chain"); return true; }
         }
         return false;

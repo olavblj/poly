@@ -119,6 +119,7 @@ public static class PolyVerify
             consoleReady = true;
             // A WinUI app has no console of its own: write to the one it was started from.
             if (!Console.IsOutputRedirected) { AttachConsole(-1); }
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
         }
         Console.Out.WriteLine(line);
         Console.Out.Flush();
@@ -143,9 +144,13 @@ public static class PolyVerify
         var size = (PolyHeadless.ValueAfter("--size") ?? "1440x900").Split('x');
         int w = int.TryParse(size[0], out var pw) ? pw : 1440, h = size.Length > 1 && int.TryParse(size[1], out var ph) ? ph : 900;
         double wait = double.TryParse(PolyHeadless.ValueAfter("--wait"), out var pwait) ? pwait : 10;
-        var window = new Window { Title = "poly snapshot", Content = root() };
+        // The page background is a ThemeResource on a host grid: RenderTargetBitmap leaves a
+        // transparent window background out, and the host follows the requested theme.
+        var host = PolyResources.Page();
+        host.Children.Add(root());
         var look = PolyHeadless.ValueAfter("--appearance") ?? PolyHeadless.Env("POLY_APPEARANCE");
-        if (look != null && window.Content is FrameworkElement fe) { fe.RequestedTheme = look == "dark" ? ElementTheme.Dark : ElementTheme.Light; }
+        if (look != null) { host.RequestedTheme = look == "dark" ? ElementTheme.Dark : ElementTheme.Light; }
+        var window = new Window { Title = "poly snapshot", Content = host };
         window.AppWindow.ResizeClient(new Windows.Graphics.SizeInt32(w, h));
         window.Activate();
         _ = Snapshot(window, output!, wait, ready);
