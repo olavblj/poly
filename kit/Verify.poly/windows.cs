@@ -183,16 +183,21 @@ public static class PolyVerify
         host.Children.Add(root());
         var look = PolyHeadless.ValueAfter("--appearance") ?? PolyHeadless.Env("POLY_APPEARANCE");
         if (look != null) { host.RequestedTheme = look == "dark" ? ElementTheme.Dark : ElementTheme.Light; }
+        // Keys and checks need a laid-out tree (an element counts as visible once it is in one).
+        var loaded = new TaskCompletionSource();
+        host.Loaded += (_, _) => loaded.TrySetResult();
         var window = new Window { Title = "poly snapshot", Content = host };
         window.AppWindow.ResizeClient(new Windows.Graphics.SizeInt32(w, h));
         window.Activate();
-        Guard(() => Snapshot(window, output!, wait, ready), TimeSpan.FromSeconds(wait + 120));
+        Guard(() => Snapshot(window, output!, wait, ready, loaded.Task), TimeSpan.FromSeconds(wait + 120));
         return true;
     }
 
-    static async Task Snapshot(Window window, string output, double wait, Func<bool> ready)
+    static async Task Snapshot(Window window, string output, double wait, Func<bool> ready, Task loaded)
     {
         var deadline = DateTime.UtcNow.AddSeconds(wait);
+        await Task.WhenAny(loaded, Task.Delay(TimeSpan.FromSeconds(wait)));
+        await Task.WhenAny(NextFrame(), Task.Delay(1000));
         while (!ready() && DateTime.UtcNow < deadline) { await Task.Delay(50); }
         bool wasReady = ready();
         if (!wasReady) { Log($"poly-verify: not ready after {wait}s (--wait); drawing anyway"); }
@@ -223,6 +228,16 @@ public static class PolyVerify
             Log($"snapshot failed: {e.Message}");
             Environment.Exit(1);
         }
+    }
+
+    /// Resolves after the next frame is drawn.
+    static Task NextFrame()
+    {
+        var frame = new TaskCompletionSource();
+        EventHandler<object>? h = null;
+        h = (_, _) => { Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= h; frame.TrySetResult(); };
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += h;
+        return frame.Task;
     }
 
     static async Task RunChecks(List<PolyCheck> checks, string? name)

@@ -68,6 +68,11 @@ jobs:
           Run-Notes @('--snapshot', (Join-Path $PWD 'snapshots/windows-keys.png'), '--size', '1000x620') snapshots/windows-keys.txt
           $env:POLY_OPEN = ''; $env:POLY_KEYS = 'down ?'
           Run-Notes @('--snapshot', (Join-Path $PWD 'snapshots/windows-shortcuts-dark.png'), '--size', '1000x620', '--appearance', 'dark') snapshots/windows-shortcuts.txt
+          # Played keys must land: a key nobody takes fails the job instead of a silent snapshot.
+          foreach ($want in @(@('windows-keys.txt', 'escape chain'), @('windows-keys.txt', 'note.share'), @('windows-shortcuts.txt', 'list.down'), @('windows-shortcuts.txt', 'shortcuts shown'))) {
+            if (-not (Select-String -Path "snapshots/$($want[0])" -SimpleMatch -Quiet $want[1])) { throw "$($want[0]): no '$($want[1])'" }
+          }
+          if (Select-String -Path snapshots/windows-*.txt -SimpleMatch -Quiet 'nothing took it') { throw 'a played key was not taken' }
       - name: Upload snapshots for agents to read
         if: always()
         uses: actions/upload-artifact@v4
