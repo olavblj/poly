@@ -127,6 +127,15 @@ public static class PolyVerify
     /// Handles --check and --snapshot runs (true: the app must not open its own window).
     public static bool Run(Func<UIElement> root, Func<bool> ready, IEnumerable<PolyCheck> checks)
     {
+        if (PolyHeadless.Active && Application.Current != null)
+        {
+            // A headless run reports a crash instead of dying with a bare exit code.
+            Application.Current.UnhandledException += (_, e) =>
+            {
+                Log($"unhandled exception: {e.Exception}");
+                Environment.Exit(1);
+            };
+        }
         if (PolyHeadless.Arguments.Contains("--check")) { _ = RunChecks(checks.ToList(), PolyHeadless.ValueAfter("--check")); return true; }
         if (!PolyHeadless.Arguments.Contains("--snapshot")) { return false; }
         var output = PolyHeadless.ValueAfter("--snapshot");

@@ -172,14 +172,14 @@ public static class PolyCards
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             if (stack.HasPrevious)
             {
-                var back = new Button { Content = "‹ " + title(stack.Previous!), Style = (Style)Application.Current.Resources["SubtleButtonStyle"] };
+                var back = new Button { Content = "‹ " + title(stack.Previous!), Style = PolyResources.Get<Style>("SubtleButtonStyle") };
                 back.Click += (_, _) => stack.Back();
                 header.Children.Add(back);
             }
             var name = new TextBlock { Text = title(top), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(name, 1);
             header.Children.Add(name);
-            var close = new Button { Content = "×", HorizontalAlignment = HorizontalAlignment.Right, Style = (Style)Application.Current.Resources["SubtleButtonStyle"] };
+            var close = new Button { Content = "×", HorizontalAlignment = HorizontalAlignment.Right, Style = PolyResources.Get<Style>("SubtleButtonStyle") };
             ToolTipService.SetToolTip(close, "Close");
             close.Click += (_, _) => stack.Close();
             Grid.SetColumn(close, 2);
@@ -196,8 +196,8 @@ public static class PolyCards
                 Child = body,
                 CornerRadius = new CornerRadius(12),
                 BorderThickness = new Thickness(1),
-                Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"],
-                BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+                Background = PolyResources.Get<Brush>("SolidBackgroundFillColorBaseBrush"),
+                BorderBrush = PolyResources.Get<Brush>("CardStrokeColorDefaultBrush"),
             });
         }
         stack.Changed += Render;

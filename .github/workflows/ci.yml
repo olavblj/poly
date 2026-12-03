@@ -65,6 +65,8 @@ jobs:
           Run-Notes @('--snapshot', (Join-Path $PWD 'snapshots/windows.png'), '--size', '1000x620') snapshots/windows-snapshot.txt
           $env:POLY_OPEN = 'note:2 history'; $env:POLY_KEYS = 'esc s'
           Run-Notes @('--snapshot', (Join-Path $PWD 'snapshots/windows-keys.png'), '--size', '1000x620') snapshots/windows-keys.txt
+          $env:POLY_OPEN = ''; $env:POLY_KEYS = 'down ?'
+          Run-Notes @('--snapshot', (Join-Path $PWD 'snapshots/windows-shortcuts-dark.png'), '--size', '1000x620', '--appearance', 'dark') snapshots/windows-shortcuts.txt
       - name: Upload snapshots for agents to read
         if: always()
         uses: actions/upload-artifact@v4

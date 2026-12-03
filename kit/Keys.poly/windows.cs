@@ -32,6 +32,13 @@ namespace Poly;
 
 public enum PolyKeyScope { Section, Page, Card, Overlay }
 
+/// Theme resources that may be missing in a given WinUI version: null instead of a crash.
+public static class PolyResources
+{
+    public static T? Get<T>(string key) where T : class =>
+        Application.Current?.Resources is { } r && r.TryGetValue(key, out var v) ? v as T : null;
+}
+
 /// One key press, from any source, in platform-neutral form.
 public sealed record PolyKeyPress(string Key, bool Shift = false, bool Cmd = false, bool Alt = false, bool IsRepeat = false)
 {
@@ -328,8 +335,8 @@ public static class PolyKeyRouter
             Child = panel,
             CornerRadius = new CornerRadius(12),
             BorderThickness = new Thickness(1),
-            Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            Background = PolyResources.Get<Brush>("SolidBackgroundFillColorBaseBrush"),
+            BorderBrush = PolyResources.Get<Brush>("CardStrokeColorDefaultBrush"),
         };
     }
 }
